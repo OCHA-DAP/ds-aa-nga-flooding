@@ -97,7 +97,11 @@ the legacy blob test CSV (it contains real team addresses).
   most `GLOFAS_FORECAST_MAX_AGE_DAYS` (7) before the monitoring date, with
   lead times counted from that issue (`etl.fetch_latest_v4_forecast`;
   decided 14 Dec 2026). The forecast blob is named by its issue date; the
-  email, chart and status page show the issue date. A listed issue EWDS has
+  email, chart and status page show the issue date. A rerun that picks a
+  newer issue leaves the older issue's other valid dates in the table (the
+  upsert key has no issue date), so `etl.get_database_forecast` keeps only
+  the newest issue's forecast rows; the 600 min wait covers all the issues
+  tried. A listed issue EWDS has
   no data for (`MultiAdaptorNoDataError`) falls back to the next older one,
   two issues at most. Run problems (any forecast failure, including no v4
   issue in the past week and a v5 file; no GloFAS forecast **and** no reanalysis; no Google

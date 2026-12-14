@@ -188,28 +188,6 @@ def fetch_latest_v4_forecast(station_name, coords, monitoring_date, **kwargs):
             print(f"WARNING: EWDS has no data for the {issue} issue: {e}")
 
 
-def delete_forecast_rows(monitoring_date, station_name):
-    """Delete the GloFAS forecast rows saved earlier for
-    ``monitoring_date``. A rerun can use a newer issue than the first run,
-    and the upsert only replaces the valid dates both issues share, so the
-    older issue's other rows would stay mixed in."""
-    engine = stratus.get_engine(stage=DATA_STAGE, write=True)
-    with engine.connect() as con:
-        result = con.execute(
-            text(
-                f"delete from {DB_SCHEMA}.{DB_TABLE} "
-                "where monitoring_date = :monitoring_date and src = :src"
-            ),
-            {
-                "monitoring_date": pd.Timestamp(monitoring_date).date(),
-                "src": f"glofas_forecast_{station_name}",
-            },
-        )
-        con.commit()
-    if result.rowcount:
-        print(f"Deleted {result.rowcount} earlier forecast rows")
-
-
 def glofas_v4_system_version(issued_date):
     """EWDS system_version of the GloFAS v4 forecast issued on
     ``issued_date``: v4 issues from 9 Dec 2026 are a separate series."""
@@ -417,6 +395,15 @@ def get_database_forecast(monitoring_date):
         )
     if len(df) == 0:
         raise Exception(f"No data saved for {monitoring_date}")
+    # A rerun can save a newer forecast issue than the first run for the
+    # same monitoring date (the run uses the newest listed v4 issue), and
+    # the upsert only replaces the valid dates both issues share: keep the
+    # newest issue's forecast rows.
+    is_forecast = df.src.str.contains("glofas_forecast")
+    if is_forecast.any():
+        issued = pd.to_datetime(df.issued_date)
+        newest = issued[is_forecast].max()
+        df = df[~is_forecast | (issued == newest)].reset_index(drop=True)
     return df
 
 

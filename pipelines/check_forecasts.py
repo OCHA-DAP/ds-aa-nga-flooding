@@ -122,9 +122,6 @@ if __name__ == "__main__":
         )
     df_all = pd.concat(frames)
     df_all["monitoring_date"] = update_date
-    if not df_forecast.empty:
-        # A rerun may use a newer issue: drop the earlier run's forecast
-        etl.delete_forecast_rows(update_date, station_name)
     engine = stratus.get_engine(stage=DATA_STAGE, write=True)
     df_all.to_sql(
         etl.DB_TABLE,  # This table was created manually
