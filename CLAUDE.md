@@ -92,9 +92,12 @@ the legacy blob test CSV (it contains real team addresses).
   the reanalysis branch and the Google action trigger still evaluate, and
   the email subject/body, chart and status page say the forecast was
   unavailable (`READINESS NOT CHECKED` when the reanalysis is missing too).
-  An issue EWDS has not published yet (`MultiAdaptorNoDataError`) is the
-  expected case and stays quiet. Run problems (any other forecast failure,
-  including a v5 file; no GloFAS forecast **and** no reanalysis; no Google
+  A late issue stays quiet: EWDS fails the job with `MultiAdaptorNoDataError`,
+  the run is for today's or yesterday's issue, and the newest saved v4
+  forecast is at most `GLOFAS_FORECAST_MAX_GAP_DAYS` (2) days older
+  (`etl.forecast_failure_problem`; the same error also comes from requests
+  that can never succeed). Run problems (any other forecast failure,
+  including a v5 file or a lagging legacy series; no GloFAS forecast **and** no reanalysis; no Google
   forecasts) are written to blob `ds-aa-nga-flooding/monitoring/
   run_problems/<date>.txt` on every run (empty when none), and
   `export_status` (the last task) then fails the Databricks job after the
