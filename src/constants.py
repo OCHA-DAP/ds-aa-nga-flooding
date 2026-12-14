@@ -192,8 +192,9 @@ READINESS_MAX_LEADTIME = 12  # days
 GLOFAS_V4_PROCESS_ID = 41
 # A v5 file returned for the v4 request is the expected case while EWDS
 # has no v4 issues: the run carries on quietly. Any other reason for a
-# missing forecast also lets the run carry on, but fails the job at the
-# end (export_monitoring_status.py) so the on_failure email goes out.
+# missing forecast also lets the run carry on, but is recorded as a run
+# problem that fails the job at the end (export_monitoring_status.py), so
+# the on_failure email goes out.
 GLOFAS_V5_PROCESS_ID = 42
 GLOFAS_ENSEMBLE_MEMBERS = 50
 

@@ -411,35 +411,36 @@ def check_trigger_status(monitoring_date):
     return evaluate_trigger(get_database_forecast(monitoring_date))
 
 
-def _forecast_error_blob_name(monitoring_date):
+def _run_problems_blob_name(monitoring_date):
     return (
-        f"{PROJECT_PREFIX}/monitoring/glofas_forecast_errors/"
+        f"{PROJECT_PREFIX}/monitoring/run_problems/"
         f"{monitoring_date.strftime('%Y-%m-%d')}.txt"
     )
 
 
-def save_forecast_error(monitoring_date, message):
-    """Record why the GloFAS forecast is missing for ``monitoring_date``
-    (or clear the record when ``message`` is None, e.g. on a successful
-    rerun). export_monitoring_status.py fails the job on a recorded error,
-    after the outputs have gone out, so the on_failure email is sent."""
+def save_run_problems(monitoring_date, problems):
+    """Record what check_forecasts could not check for ``monitoring_date``,
+    one problem per line. Written on every run, empty when there is
+    nothing to report, so a rerun replaces an earlier record (an upload
+    only: no read or delete permission needed on the write token).
+    export_monitoring_status.py fails the job on a non-empty record, after
+    the email and status page have gone out, so the on_failure email is
+    sent."""
     container = stratus.get_container_client(
         "projects", DATA_STAGE, write=True
     )
-    blob_name = _forecast_error_blob_name(monitoring_date)
-    if message:
-        container.upload_blob(blob_name, message.encode(), overwrite=True)
-        print(f"Recorded the forecast error in {blob_name}")
-    elif container.get_blob_client(blob_name).exists():
-        container.delete_blob(blob_name)
-        print(f"Cleared the earlier forecast error in {blob_name}")
-
-
-def load_forecast_error(monitoring_date):
-    container = stratus.get_container_client("projects", DATA_STAGE)
-    blob = container.get_blob_client(
-        _forecast_error_blob_name(monitoring_date)
+    blob_name = _run_problems_blob_name(monitoring_date)
+    container.upload_blob(
+        blob_name, "\n".join(problems).encode(), overwrite=True
     )
+    if problems:
+        print(f"Recorded {len(problems)} problem(s) in {blob_name}")
+
+
+def load_run_problems(monitoring_date):
+    container = stratus.get_container_client("projects", DATA_STAGE)
+    blob = container.get_blob_client(_run_problems_blob_name(monitoring_date))
     if not blob.exists():
-        return None
-    return blob.download_blob().readall().decode()
+        return []
+    text = blob.download_blob().readall().decode()
+    return [line for line in text.splitlines() if line.strip()]

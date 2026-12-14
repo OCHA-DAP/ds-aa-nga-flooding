@@ -89,10 +89,13 @@ the legacy blob test CSV (it contains real team addresses).
   the reanalysis branch and the Google action trigger still evaluate, and
   the email subject/body, chart and status page say the forecast was
   unavailable (`READINESS NOT CHECKED` when the reanalysis is missing too).
-  A v5 file is the expected case and stays quiet; any other reason is
-  written to blob `ds-aa-nga-flooding/monitoring/glofas_forecast_errors/
-  <date>.txt`, and `export_status` (the last task) then fails the job after
-  the outputs went out, so the on_failure email is sent. Moving the readiness
+  A v5 file is the expected case and stays quiet. Run problems (any other
+  forecast failure; no GloFAS forecast **and** no reanalysis; no Google
+  forecasts) are written to blob `ds-aa-nga-flooding/monitoring/
+  run_problems/<date>.txt` on every run (empty when none), and
+  `export_status` (the last task) then fails the Databricks job after the
+  outputs went out, so the on_failure email is sent. Rerunning only
+  `export_status` cannot clear it: rerun from `check_forecasts`. Moving the readiness
   trigger to v5 means re-deriving the 3,132 m³/s threshold against v5
   climatology (and checking the Wuroboki pixel on the v5 river network)
   before changing the request or the version check.

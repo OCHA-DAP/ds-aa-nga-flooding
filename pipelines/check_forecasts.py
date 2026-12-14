@@ -37,14 +37,15 @@ if __name__ == "__main__":
     # Expected case, quiet: EWDS returned v5 for the v4 request (no v4
     # issues on EWDS after 8 Dec 2026; see GLOFAS_V4_PROCESS_ID in
     # src/constants.py). Any other failure (EWDS error or timeout, expired
-    # key, blob error, a bug) is recorded, and export_monitoring_status.py
-    # fails the job once the outputs have gone out.
+    # key, blob error, a bug) is recorded as a run problem, and
+    # export_monitoring_status.py fails the job once the outputs have gone
+    # out (see etl.save_run_problems).
     coords = glofas.get_coords(station_name)
     forecast_blob_name = etl.get_blob_name(
         "forecast", station_name, update_date
     )
     df_forecast = pd.DataFrame()
-    forecast_error = None
+    problems = []
     try:
         etl.get_glofas_forecast(
             forecast_blob_name,
@@ -65,8 +66,7 @@ if __name__ == "__main__":
             e.process_ids == {GLOFAS_V5_PROCESS_ID}
         )
         if not expected:
-            forecast_error = f"{type(e).__name__}: {e}"
-    etl.save_forecast_error(update_date, forecast_error)
+            problems.append(f"GloFAS forecast: {type(e).__name__}: {e}")
 
     # NOTE that we're saving the reanalysis data based on the day it was
     # MONITORED and NOT for the day that it is valid! The intermediate
@@ -102,6 +102,11 @@ if __name__ == "__main__":
             print(f"No reanalysis for {reanalysis_update.date()}: {e}")
     if df_reanalysis.empty:
         print("WARNING: no GloFAS reanalysis available in the last 7 days")
+        if df_forecast.empty:
+            problems.append(
+                "No GloFAS v4 forecast or reanalysis: the readiness trigger "
+                "was not checked"
+            )
 
     # --- 2. Google forecasts for the action-trigger gauges...
     df_google = etl.get_google_forecasts(
@@ -109,6 +114,13 @@ if __name__ == "__main__":
     )
 
     # --- 3. Combine and save to database...
+    if df_google.empty:
+        problems.append(
+            "No Google Flood Hub forecasts returned: the action trigger was "
+            "not checked"
+        )
+    etl.save_run_problems(update_date, problems)
+
     frames = [
         d for d in (df_forecast, df_reanalysis, df_google) if not d.empty
     ]

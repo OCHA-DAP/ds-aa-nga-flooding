@@ -257,6 +257,10 @@ resources:
               - "DATA_STAGE={{job.parameters.data_stage}}"
               - "--env"
               - "STATUS_BLOB_PREFIX=ds-aa-nga-flooding/monitoring/status"
+              # The run's date, to look up check_forecasts' run-problems
+              # record (the status itself shows the latest saved date)
+              - "--env"
+              - "MONITORING_DATE={{job.parameters.monitoring_date}}"
               - "--"
               - "riverine"
 

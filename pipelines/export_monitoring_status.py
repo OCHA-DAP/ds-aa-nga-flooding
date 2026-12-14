@@ -160,18 +160,26 @@ if __name__ == "__main__":
         _upload_status(f"{args.section}_latest.png")
 
     # Last task of the riverine job: fail it, now that the email and status
-    # page have gone out, if check_forecasts recorded an unexpected reason
-    # for a missing GloFAS forecast. The on_failure email then reaches the
-    # maintainer. (A v5 file returned for the v4 request is expected while
-    # EWDS has no v4 issues and is not recorded.)
+    # page have gone out, if check_forecasts recorded run problems (a
+    # trigger that could not be checked, or an unexpected GloFAS forecast
+    # failure). The on_failure email then reaches the maintainer. A v5 file
+    # returned for the v4 request is expected while EWDS has no v4 issues
+    # and is not a problem on its own. The record is looked up by the run's
+    # MONITORING_DATE (the latest saved date if unset). Only on the blob
+    # path (Databricks): there the status upload above has already
+    # happened, while the GHA fallback still pushes the page after this
+    # script, so it only gets a warning.
     if args.section == "riverine":
-        riverine_date = datetime.strptime(
-            combined["riverine"]["date"], "%Y-%m-%d"
+        riverine = combined["riverine"]
+        check_date = os.getenv("MONITORING_DATE") or riverine["date"]
+        problems = etl.load_run_problems(
+            datetime.strptime(check_date, "%Y-%m-%d")
         )
-        forecast_error = etl.load_forecast_error(riverine_date)
-        if forecast_error:
-            raise RuntimeError(
-                f"GloFAS forecast for {riverine_date.date()} failed for an "
-                "unexpected reason; the outputs went out without it: "
-                f"{forecast_error}"
+        if problems:
+            message = (
+                f"Riverine run for {check_date}: the email and status page "
+                "went out, with these problems: " + "; ".join(problems)
             )
+            if STATUS_BLOB_PREFIX:
+                raise RuntimeError(message)
+            print(f"WARNING: {message}")
