@@ -395,15 +395,26 @@ def get_database_forecast(monitoring_date):
         )
     if len(df) == 0:
         raise Exception(f"No data saved for {monitoring_date}")
-    # A rerun can save a newer forecast issue than the first run for the
-    # same monitoring date (the run uses the newest listed v4 issue), and
-    # the upsert only replaces the valid dates both issues share: keep the
-    # newest issue's forecast rows.
+    # A rerun can save a different forecast issue than the first run for
+    # the same monitoring date (newer once it is listed, or older after a
+    # no-data fallback), and the upsert only replaces the valid dates both
+    # issues share. The issue saved last is the only one with all its
+    # valid dates, so keep, per forecast source, the issue with the most
+    # rows (the newest on a tie).
     is_forecast = df.src.str.contains("glofas_forecast")
     if is_forecast.any():
         issued = pd.to_datetime(df.issued_date)
-        newest = issued[is_forecast].max()
-        df = df[~is_forecast | (issued == newest)].reset_index(drop=True)
+        kept = (
+            pd.DataFrame({"src": df.src, "issued": issued})[is_forecast]
+            .value_counts()
+            .reset_index(name="n")
+            .sort_values(["n", "issued"])
+            .drop_duplicates("src", keep="last")
+        )
+        in_kept = pd.MultiIndex.from_arrays([df.src, issued]).isin(
+            pd.MultiIndex.from_frame(kept[["src", "issued"]])
+        )
+        df = df[~is_forecast | in_kept].reset_index(drop=True)
     return df
 
 
