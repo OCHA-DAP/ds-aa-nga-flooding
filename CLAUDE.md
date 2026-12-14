@@ -101,7 +101,8 @@ the legacy blob test CSV (it contains real team addresses).
   issue (newer, or older after a fallback) leaves the first issue's other
   valid dates in the table (the upsert key has no issue date), so
   `etl.get_database_forecast` keeps, per forecast source, the issue with
-  the most rows, which is the one saved last; the 600 min wait covers all the issues
+  the most rows, which is the one saved last; the 60 min forecast wait
+  (`EWDS_FORECAST_MAX_WAIT_MIN`) covers all the issues
   tried. A listed issue EWDS has
   no data for (`MultiAdaptorNoDataError`) falls back to the next older one,
   two issues at most. Run problems (any forecast failure, including no v4

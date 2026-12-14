@@ -214,15 +214,16 @@ EWDS_NO_DATA_ERROR = "The job failed with: MultiAdaptorNoDataError"
 # (5h41m on the 2026-11-05 run). The reanalysis is supplementary: after
 # EWDS_REANALYSIS_BUDGET_MIN in total, give up and fall back to older days,
 # which earlier runs usually had computed and which then return in seconds.
-# The forecast wait is capped so the run doesn't drift towards the next
-# 20:00 UTC schedule (max_concurrent_runs: 1); after the cap the run carries
-# on without the forecast and reports it as unavailable (check_forecasts.py).
-# 600 min ends the forecast wait by 06:00 UTC, so even with the reanalysis
-# budget after it the run is off the account before the 10:00 UTC Somalia
-# run. Timed-out requests are deleted on EWDS. The GHA fallback workflow
-# lowers both to fit the runner's 6 h job limit.
+# The forecast wait is capped too: after the cap the run carries on without
+# the forecast and reports it as unavailable (check_forecasts.py). Both are
+# 60 min (cut from 600 and 180 on 14 Dec 2026 to keep the job cluster
+# from running for hours): a normal night's whole check_forecasts task
+# takes 12-29 min, cluster start included, and a forecast hours late is no
+# use to an evening email. On the 25 Nov 2026 slow-queue night the 600 min
+# cap was reached (Chad, with no cap, ran 18.5 h). Timed-out requests are
+# deleted on EWDS.
 EWDS_REANALYSIS_BUDGET_MIN = float(
-    os.getenv("EWDS_REANALYSIS_BUDGET_MIN", "180")
+    os.getenv("EWDS_REANALYSIS_BUDGET_MIN", "60")
 )
 # After the budget is spent, each remaining older day still gets this long:
 # enough for an already-computed result, not for a new one. A day whose
@@ -231,7 +232,7 @@ EWDS_REANALYSIS_BUDGET_MIN = float(
 # costs a WARNING, not the run (readiness forecast + action still evaluate).
 EWDS_REANALYSIS_MIN_WAIT_MIN = 2.0
 EWDS_FORECAST_MAX_WAIT_MIN = float(
-    os.getenv("EWDS_FORECAST_MAX_WAIT_MIN", "600")
+    os.getenv("EWDS_FORECAST_MAX_WAIT_MIN", "60")
 )
 
 # --- Listmonk email dispatch ---
