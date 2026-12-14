@@ -13,6 +13,7 @@ from src.constants import (
     EWDS_FORECAST_MAX_WAIT_MIN,
     EWDS_REANALYSIS_BUDGET_MIN,
     EWDS_REANALYSIS_MIN_WAIT_MIN,
+    GLOFAS_V5_PROCESS_ID,
 )
 from src.datasources import glofas
 from src.monitoring import etl
@@ -33,14 +34,17 @@ if __name__ == "__main__":
     # A missing forecast must not stop the run: the reanalysis branch of the
     # readiness trigger and the Google action trigger still evaluate, and
     # the email, chart and status page say the forecast was unavailable.
-    # This covers EWDS errors and timeouts, and v5 data returned for the v4
-    # request (no v4 issues on EWDS after 8 Dec 2026; see
-    # GLOFAS_V4_PROCESS_ID in src/constants.py).
+    # Expected case, quiet: EWDS returned v5 for the v4 request (no v4
+    # issues on EWDS after 8 Dec 2026; see GLOFAS_V4_PROCESS_ID in
+    # src/constants.py). Any other failure (EWDS error or timeout, expired
+    # key, blob error, a bug) is recorded, and export_monitoring_status.py
+    # fails the job once the outputs have gone out.
     coords = glofas.get_coords(station_name)
     forecast_blob_name = etl.get_blob_name(
         "forecast", station_name, update_date
     )
     df_forecast = pd.DataFrame()
+    forecast_error = None
     try:
         etl.get_glofas_forecast(
             forecast_blob_name,
@@ -57,6 +61,12 @@ if __name__ == "__main__":
             f"WARNING: no usable GloFAS v4 forecast for "
             f"{update_date_formatted}: {e}"
         )
+        expected = isinstance(e, etl.GlofasVersionError) and (
+            e.process_ids == {GLOFAS_V5_PROCESS_ID}
+        )
+        if not expected:
+            forecast_error = f"{type(e).__name__}: {e}"
+    etl.save_forecast_error(update_date, forecast_error)
 
     # NOTE that we're saving the reanalysis data based on the day it was
     # MONITORED and NOT for the day that it is valid! The intermediate

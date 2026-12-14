@@ -212,6 +212,7 @@
       let cls = "ok", label = "Not activated";
       if (r.action) { cls = "error"; label = "ACTION TRIGGER REACHED"; }
       else if (r.readiness) { cls = "warn"; label = "READINESS TRIGGER REACHED"; }
+      else if (glofasMissing && !r.glofas_reanalysis_available) { cls = "unknown"; label = "Readiness not checked · no GloFAS data"; }
       else if (glofasMissing) { cls = "unknown"; label = "Not activated · GloFAS forecast unavailable"; }
 
       const glofasNote = !glofasMissing ? "" : r.glofas_reanalysis_available

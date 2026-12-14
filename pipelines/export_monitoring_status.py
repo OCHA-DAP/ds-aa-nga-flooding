@@ -99,6 +99,7 @@ def export_riverine(prev):
         "readiness_reanalysis": result["readiness_reanalysis"],
         "glofas_forecast_available": result["glofas_forecast_available"],
         "glofas_reanalysis_available": result["glofas_reanalysis_available"],
+        "readiness_checked": result["readiness_checked"],
         "max_gauges_exceeding": result["max_gauges_exceeding"],
         "n_gauges_reporting": result["n_gauges_reporting"],
         "glofas_max": result["glofas_max"],
@@ -157,3 +158,20 @@ if __name__ == "__main__":
     print(f"Wrote {STATUS_PATH} (section: {args.section})")
     if STATUS_BLOB_PREFIX:
         _upload_status(f"{args.section}_latest.png")
+
+    # Last task of the riverine job: fail it, now that the email and status
+    # page have gone out, if check_forecasts recorded an unexpected reason
+    # for a missing GloFAS forecast. The on_failure email then reaches the
+    # maintainer. (A v5 file returned for the v4 request is expected while
+    # EWDS has no v4 issues and is not recorded.)
+    if args.section == "riverine":
+        riverine_date = datetime.strptime(
+            combined["riverine"]["date"], "%Y-%m-%d"
+        )
+        forecast_error = etl.load_forecast_error(riverine_date)
+        if forecast_error:
+            raise RuntimeError(
+                f"GloFAS forecast for {riverine_date.date()} failed for an "
+                "unexpected reason; the outputs went out without it: "
+                f"{forecast_error}"
+            )

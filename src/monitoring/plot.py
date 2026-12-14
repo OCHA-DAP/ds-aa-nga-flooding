@@ -3,6 +3,7 @@ import io
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import ocha_stratus as stratus
+import pandas as pd
 from matplotlib.lines import Line2D
 from matplotlib.ticker import FuncFormatter
 
@@ -75,6 +76,11 @@ def combined_plots(df, save_output=True):
         status_text, status_color = "ACTION TRIGGER REACHED", HDX_ERROR
     elif status["readiness"]:
         status_text, status_color = "READINESS TRIGGER REACHED", HDX_ERROR
+    elif not status["readiness_checked"]:
+        status_text, status_color = (
+            "Readiness not checked · no GloFAS data",
+            HDX_WARNING,
+        )
     elif not status["glofas_forecast_available"]:
         status_text, status_color = (
             "Not activated · GloFAS forecast unavailable",
@@ -112,6 +118,13 @@ def combined_plots(df, save_output=True):
 
     readiness_subplot(ax1, df_glofas, df_reanalysis, status)
     action_subplot(ax2, df_google, status)
+    # With one source left (e.g. only the reanalysis day) the date range
+    # collapses and the day ticks pile up: show at least a week
+    dates = pd.to_datetime(df["valid_date"], utc=True).dt.tz_convert(None)
+    if len(dates) and dates.max() - dates.min() < pd.Timedelta(days=6):
+        mid = dates.min() + (dates.max() - dates.min()) / 2
+        half_week = pd.Timedelta(days=3.5)
+        ax2.set_xlim(mid - half_week, mid + half_week)
 
     if save_output:
         buffer = io.BytesIO()
@@ -207,7 +220,11 @@ def readiness_subplot(ax, df_glofas, df_reanalysis, status):
     ax.yaxis.set_major_formatter(
         FuncFormatter(lambda x, pos: f"{x:,.0f}")  # noqa: E231
     )
-    ax.set_ylim(0, max(READINESS_GLOFAS_THRESH * 1.15, 1))
+    # Scale to the data too: a reanalysis-only readiness activation must
+    # stay visible above the threshold
+    data_max = max([*df_glofas["value"], *df_reanalysis["value"]], default=0)
+    # 1.3: room for the value label below the legend
+    ax.set_ylim(0, max(READINESS_GLOFAS_THRESH * 1.15, data_max * 1.3))
     ax.set_ylabel("Discharge (m³/s, daily average)", fontsize=10)
     ax.set_title(
         "Readiness trigger — GloFAS at Wuroboki\n",
@@ -230,8 +247,22 @@ def readiness_subplot(ax, df_glofas, df_reanalysis, status):
 def action_subplot(ax, df_google, status):
     df_google = df_google.copy()
     df_google["gauge_id"] = df_google.src.str.removeprefix("grrr_")
-    df_google["threshold"] = df_google.gauge_id.map(ACTION_GAUGE_THRESHOLDS)
+    # astype(float): with no Google rows the mapped column is string-typed
+    df_google["threshold"] = df_google.gauge_id.map(
+        ACTION_GAUGE_THRESHOLDS
+    ).astype(float)
     df_google["pct_of_threshold"] = df_google.value / df_google.threshold * 100
+    if df_google.empty:
+        ax.text(
+            0.5,
+            0.5,
+            "No Google Flood Hub forecasts returned for this date",
+            transform=ax.transAxes,
+            ha="center",
+            va="center",
+            fontsize=10,
+            color=HDX_WARNING,
+        )
 
     any_exceeding = False
     for gauge_id, df_gauge in df_google.groupby("gauge_id"):

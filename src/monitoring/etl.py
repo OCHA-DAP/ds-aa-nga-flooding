@@ -12,7 +12,9 @@ from src.constants import (
     ACTION_GAUGE_THRESHOLDS,
     ACTION_MIN_GAUGES,
     DATA_STAGE,
+    GLOFAS_ENSEMBLE_MEMBERS,
     GLOFAS_V4_PROCESS_ID,
+    PROJECT_PREFIX,
     READINESS_GLOFAS_THRESH,
     READINESS_MAX_LEADTIME,
 )
@@ -79,6 +81,13 @@ def get_glofas_forecast(
         keep_local_copy=keep_local_copy,
         prod_dev=DATA_STAGE,
         max_wait_minutes=max_wait_minutes,
+        # Checked before the upload, so a rejected file never lands under
+        # the forecast blob name
+        validate=lambda path: check_glofas_v4(
+            path,
+            data_date=issued_date,
+            n_messages=GLOFAS_ENSEMBLE_MEMBERS * READINESS_MAX_LEADTIME,
+        ),
     )
 
 
@@ -124,6 +133,9 @@ def get_glofas_reanalysis(
         keep_local_copy=keep_local_copy,
         prod_dev=DATA_STAGE,
         max_wait_minutes=max_wait_minutes,
+        validate=lambda path: check_glofas_v4(
+            path, data_date=issued_date, n_messages=1
+        ),
     )
 
 
@@ -176,18 +188,71 @@ def get_google_forecasts(gauge_ids, issued_date):
     return df
 
 
-class GlofasVersionError(ValueError):
-    """The GRIB file holds a GloFAS version other than v4."""
+class GlofasFileError(ValueError):
+    """A downloaded GloFAS GRIB is not the file that was requested."""
+
+
+class GlofasVersionError(GlofasFileError):
+    """The GRIB holds GloFAS data other than v4 (see GLOFAS_V4_PROCESS_ID
+    in src/constants.py)."""
+
+    def __init__(self, message, process_ids):
+        super().__init__(message)
+        self.process_ids = process_ids
+
+
+def check_glofas_v4(path, data_date=None, n_messages=None):
+    """Raise unless every GRIB message in ``path`` is GloFAS v4.
+
+    Reads every message: cfgrib takes attributes from the first message
+    only, so a file mixing versions would pass a check on the opened
+    dataset. With ``data_date`` every message must carry that date, and
+    with ``n_messages`` the file must hold exactly that many messages.
+    """
+    # Imported here: only the GloFAS download/processing steps need
+    # libeccodes, not the other tasks that import this module
+    import eccodes
+
+    process_ids, data_dates, count = set(), set(), 0
+    with open(path, "rb") as f:
+        while (handle := eccodes.codes_grib_new_from_file(f)) is not None:
+            try:
+                process_ids.add(
+                    eccodes.codes_get(handle, "generatingProcessIdentifier")
+                )
+                data_dates.add(eccodes.codes_get(handle, "dataDate"))
+                count += 1
+            finally:
+                eccodes.codes_release(handle)
+    if process_ids != {GLOFAS_V4_PROCESS_ID}:
+        raise GlofasVersionError(
+            f"{path}: GRIB generatingProcessIdentifier "
+            f"{sorted(process_ids)}, expected only {GLOFAS_V4_PROCESS_ID} "
+            "(GloFAS v4). The readiness threshold is calibrated on v4.",
+            process_ids,
+        )
+    if data_date is not None:
+        expected = int(data_date.strftime("%Y%m%d"))
+        if data_dates != {expected}:
+            raise GlofasFileError(
+                f"{path}: GRIB dataDate {sorted(data_dates)}, "
+                f"expected {expected}"
+            )
+    if n_messages is not None and count != n_messages:
+        raise GlofasFileError(
+            f"{path}: {count} GRIB messages, expected {n_messages}"
+        )
 
 
 def process_glofas(blob_name, data_type, station_name):
+    # Also checked before upload; checked again for files read back here
+    check_glofas_v4(f"temp/{blob_name}")
     ds = xr.open_dataset(
         f"temp/{blob_name}",
         engine="cfgrib",
         decode_timedelta=True,
         backend_kwargs={
             "indexpath": "",
-            "read_keys": ["generatingProcessIdentifier"],
         },
     )
     # The discharge variable's GRIB name has changed between request forms
@@ -195,13 +260,6 @@ def process_glofas(blob_name, data_type, station_name):
     # the single data variable generically
     var_name = list(ds.data_vars)[0]
     ds = ds[var_name]
-    process_id = ds.attrs.get("GRIB_generatingProcessIdentifier")
-    if process_id != GLOFAS_V4_PROCESS_ID:
-        raise GlofasVersionError(
-            f"{blob_name}: GRIB generatingProcessIdentifier is {process_id}, "
-            f"not {GLOFAS_V4_PROCESS_ID} (GloFAS v4). The readiness threshold "
-            "is calibrated on v4; see GLOFAS_V4_PROCESS_ID in src/constants.py"
-        )
     # Take the ensemble mean if forecast
     if data_type == "glofas_forecast":
         ds = ds.mean(dim="number")
@@ -297,6 +355,9 @@ def evaluate_trigger(df):
     # forecast was available; readiness then rests on the reanalysis alone
     glofas_forecast_available = bool(len(df_glofas))
     glofas_reanalysis_available = bool(len(df_reanalysis))
+    readiness_checked = (
+        glofas_forecast_available or glofas_reanalysis_available
+    )
 
     # Coerce as the database returns plain dates
     leadtime_days = (
@@ -312,8 +373,12 @@ def evaluate_trigger(df):
     )
     readiness = readiness_forecast | readiness_reanalysis
 
-    df_google["threshold"] = df_google.src.str.removeprefix("grrr_").map(
-        ACTION_GAUGE_THRESHOLDS
+    # astype(float): with no Google rows the mapped column is string-typed,
+    # and comparing it with the values raises on pandas 3
+    df_google["threshold"] = (
+        df_google.src.str.removeprefix("grrr_")
+        .map(ACTION_GAUGE_THRESHOLDS)
+        .astype(float)
     )
     df_google = df_google.dropna(subset=["threshold"])
     df_google["exceeds"] = df_google.value > df_google.threshold
@@ -327,6 +392,7 @@ def evaluate_trigger(df):
         "readiness_reanalysis": readiness_reanalysis,
         "glofas_forecast_available": glofas_forecast_available,
         "glofas_reanalysis_available": glofas_reanalysis_available,
+        "readiness_checked": readiness_checked,
         "max_gauges_exceeding": max_gauges,
         "max_gauges_date": (
             daily_counts.idxmax() if len(daily_counts) else None
@@ -343,3 +409,37 @@ def evaluate_trigger(df):
 
 def check_trigger_status(monitoring_date):
     return evaluate_trigger(get_database_forecast(monitoring_date))
+
+
+def _forecast_error_blob_name(monitoring_date):
+    return (
+        f"{PROJECT_PREFIX}/monitoring/glofas_forecast_errors/"
+        f"{monitoring_date.strftime('%Y-%m-%d')}.txt"
+    )
+
+
+def save_forecast_error(monitoring_date, message):
+    """Record why the GloFAS forecast is missing for ``monitoring_date``
+    (or clear the record when ``message`` is None, e.g. on a successful
+    rerun). export_monitoring_status.py fails the job on a recorded error,
+    after the outputs have gone out, so the on_failure email is sent."""
+    container = stratus.get_container_client(
+        "projects", DATA_STAGE, write=True
+    )
+    blob_name = _forecast_error_blob_name(monitoring_date)
+    if message:
+        container.upload_blob(blob_name, message.encode(), overwrite=True)
+        print(f"Recorded the forecast error in {blob_name}")
+    elif container.get_blob_client(blob_name).exists():
+        container.delete_blob(blob_name)
+        print(f"Cleared the earlier forecast error in {blob_name}")
+
+
+def load_forecast_error(monitoring_date):
+    container = stratus.get_container_client("projects", DATA_STAGE)
+    blob = container.get_blob_client(
+        _forecast_error_blob_name(monitoring_date)
+    )
+    if not blob.exists():
+        return None
+    return blob.download_blob().readall().decode()

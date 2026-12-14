@@ -81,11 +81,18 @@ the legacy blob test CSV (it contains real team addresses).
   EWDS has no v4 forecast issues after 8 Dec 2026 yet (its notice says they
   will be added later), and a `version_4_0` request for such a day returns
   the **v5 file**. The forecast request stays pinned to `version_4_0`, and
-  `etl.process_glofas` rejects any GRIB whose `generatingProcessIdentifier`
-  is not `GLOFAS_V4_PROCESS_ID` (41 = v4, 42 = v5). A missing or rejected
-  forecast does **not** fail the run: the reanalysis branch and the Google
-  action trigger still evaluate, and the email subject/body, chart and
-  status page say the forecast was unavailable. Moving the readiness
+  `etl.check_glofas_v4` rejects any GRIB unless **every** message has
+  `generatingProcessIdentifier` = `GLOFAS_V4_PROCESS_ID` (41 = v4, 42 = v5;
+  ecCodes `configurationConcept.lisflood.def`), plus the requested date and
+  message count. It runs before the blob upload, so rejected files are
+  never stored. A missing or rejected forecast does **not** fail the run:
+  the reanalysis branch and the Google action trigger still evaluate, and
+  the email subject/body, chart and status page say the forecast was
+  unavailable (`READINESS NOT CHECKED` when the reanalysis is missing too).
+  A v5 file is the expected case and stays quiet; any other reason is
+  written to blob `ds-aa-nga-flooding/monitoring/glofas_forecast_errors/
+  <date>.txt`, and `export_status` (the last task) then fails the job after
+  the outputs went out, so the on_failure email is sent. Moving the readiness
   trigger to v5 means re-deriving the 3,132 m³/s threshold against v5
   climatology (and checking the Wuroboki pixel on the v5 river network)
   before changing the request or the version check.

@@ -71,9 +71,14 @@ if __name__ == "__main__":
         trigger_status = "READINESS TRIGGER REACHED"
         template_name = "readiness"
         email_type = "info"
+    elif not status["readiness_checked"]:
+        # Neither GloFAS forecast nor reanalysis: say so in the subject,
+        # not only in the body
+        trigger_status = "READINESS NOT CHECKED (NO GLOFAS DATA)"
+        template_name = "informational"
+        email_type = "info"
     elif not status["glofas_forecast_available"]:
-        # The readiness forecast branch could not be checked: say so in the
-        # subject, not only in the body
+        # Readiness was checked on the reanalysis only
         trigger_status = "NOT ACTIVATED (GLOFAS FORECAST UNAVAILABLE)"
         template_name = "informational"
         email_type = "info"

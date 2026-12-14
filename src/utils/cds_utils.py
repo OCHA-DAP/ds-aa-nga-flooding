@@ -1,5 +1,6 @@
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -76,12 +77,15 @@ def download_raw_cds_api_to_blob(
     prod_dev: Literal["prod", "dev"] = "dev",
     keep_local_copy: bool = True,
     max_wait_minutes: float | None = None,
+    validate: Callable[[Path], None] | None = None,
 ):
     """Retrieve ``request`` from the CDS/EWDS API and upload it to blob.
 
     ``max_wait_minutes=None`` blocks until the request is served, however
     long the queue. Otherwise the request is deleted and ``TimeoutError``
-    raised once that many minutes have passed.
+    raised once that many minutes have passed. ``validate``, if given, is
+    called on the downloaded file before the upload; if it raises, nothing
+    is uploaded.
     """
     local_filepath = "temp" / Path(blob_name)
     if not local_filepath.parent.exists():
@@ -95,6 +99,8 @@ def download_raw_cds_api_to_blob(
         response = c.retrieve(dataset, request)
         _wait_or_delete(response, max_wait_minutes)
     response.download(local_filepath)
+    if validate is not None:
+        validate(local_filepath)
     with open(local_filepath, "rb") as file:
         stratus.upload_blob_data(file, blob_name, stage=prod_dev)
     if not keep_local_copy:

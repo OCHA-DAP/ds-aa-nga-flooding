@@ -181,12 +181,21 @@ READINESS_MAX_LEADTIME = 12  # days
 # it has no v4 issue for that day: the "v4" and v5 downloads of the 13 Dec
 # 2026 issue were byte-identical (checked 2026-12-14). EWDS says the v4
 # issues after 8 Dec 2026 will be added later, with no date. The version in
-# the request therefore proves nothing, so etl.process_glofas checks the
-# GRIB's generatingProcessIdentifier and rejects anything but v4. Observed
-# values: 41 = v4 (new-form forecast issues 2026-11-20 and 2026-12-08, and
-# the intermediate reanalysis), 42 = v5. The 2026-12-08 issue gave the same
+# the request therefore proves nothing, so etl.check_glofas_v4 reads the
+# generatingProcessIdentifier of every GRIB message and rejects anything
+# but v4. ecCodes (grib2/localConcepts/hydro/configurationConcept.lisflood
+# .def) defines 40 = GloFAS v3.1, 41 = v4.0, 42 = v5.0; observed 41 on the
+# new-form forecast issues 2026-11-20 and 2026-12-08 and on the
+# intermediate reanalysis, 42 on v5. (Old-form files carry 5: a legacy
+# encoding, also rejected.) The 2026-12-08 issue gave the same
 # ensemble-mean values from the old and new request forms.
 GLOFAS_V4_PROCESS_ID = 41
+# A v5 file returned for the v4 request is the expected case while EWDS
+# has no v4 issues: the run carries on quietly. Any other reason for a
+# missing forecast also lets the run carry on, but fails the job at the
+# end (export_monitoring_status.py) so the on_failure email goes out.
+GLOFAS_V5_PROCESS_ID = 42
+GLOFAS_ENSEMBLE_MEMBERS = 50
 
 # EWDS queue limits for check_forecasts. Since the 2026-10-26 EWDS
 # "protection measures" one newly computed request can sit queued for hours
