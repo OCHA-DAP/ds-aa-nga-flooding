@@ -1,4 +1,5 @@
 import os
+import time
 from datetime import date, datetime, timedelta
 
 import cdsapi
@@ -108,8 +109,9 @@ class NoRecentForecastError(RuntimeError):
 def listed_v4_issues(start, end):
     """GloFAS v4 forecast issue dates EWDS lists from ``start`` to ``end``
     (dates, inclusive), newest first. Reads the dataset's constraints, one
-    call per series and month, without starting a download job."""
-    client = cdsapi.Client().client
+    call per series and month, without starting a download job. Uses the
+    bounded retry settings: the default client retries a 5xx for hours."""
+    client = cdsapi.Client(**cds_utils._BOUNDED_CLIENT_KWARGS).client
     days = pd.date_range(start, end, freq="D")
     listed = set()
     for version, year, month in sorted(
@@ -152,7 +154,10 @@ def fetch_latest_v4_forecast(station_name, coords, monitoring_date, **kwargs):
     it). Returns ``(issue_date, blob_name)``; ``kwargs`` go to
     get_glofas_forecast. Raises NoRecentForecastError if no issue is
     listed; a listed issue that EWDS has no data for falls back to the next
-    older one (see GLOFAS_FORECAST_MAX_TRIES)."""
+    older one (see GLOFAS_FORECAST_MAX_TRIES). A ``max_wait_minutes`` in
+    ``kwargs`` is one deadline for all the issues tried."""
+    max_wait = kwargs.get("max_wait_minutes")
+    started = time.monotonic()
     end = pd.Timestamp(monitoring_date).date()
     start = end - timedelta(days=GLOFAS_FORECAST_MAX_AGE_DAYS)
     issues = listed_v4_issues(start, end)
@@ -163,6 +168,14 @@ def fetch_latest_v4_forecast(station_name, coords, monitoring_date, **kwargs):
     for i, issue in enumerate(issues[:GLOFAS_FORECAST_MAX_TRIES]):
         blob_name = get_blob_name("forecast", station_name, issue)
         print(f"GloFAS v4 forecast: trying the {issue} issue")
+        if max_wait is not None:
+            remaining = max_wait - (time.monotonic() - started) / 60
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"no time left to try the {issue} issue (one "
+                    f"{max_wait:.0f} min deadline for all issues)"
+                )
+            kwargs["max_wait_minutes"] = remaining
         try:
             get_glofas_forecast(
                 blob_name, coords, pd.Timestamp(issue), **kwargs
@@ -173,6 +186,28 @@ def fetch_latest_v4_forecast(station_name, coords, monitoring_date, **kwargs):
             if last or not is_ewds_no_data(e):
                 raise
             print(f"WARNING: EWDS has no data for the {issue} issue: {e}")
+
+
+def delete_forecast_rows(monitoring_date, station_name):
+    """Delete the GloFAS forecast rows saved earlier for
+    ``monitoring_date``. A rerun can use a newer issue than the first run,
+    and the upsert only replaces the valid dates both issues share, so the
+    older issue's other rows would stay mixed in."""
+    engine = stratus.get_engine(stage=DATA_STAGE, write=True)
+    with engine.connect() as con:
+        result = con.execute(
+            text(
+                f"delete from {DB_SCHEMA}.{DB_TABLE} "
+                "where monitoring_date = :monitoring_date and src = :src"
+            ),
+            {
+                "monitoring_date": pd.Timestamp(monitoring_date).date(),
+                "src": f"glofas_forecast_{station_name}",
+            },
+        )
+        con.commit()
+    if result.rowcount:
+        print(f"Deleted {result.rowcount} earlier forecast rows")
 
 
 def glofas_v4_system_version(issued_date):
