@@ -194,13 +194,19 @@ READINESS_MAX_LEADTIME = 12  # days
 GLOFAS_V4_LEGACY_FROM = date(2026, 12, 9)
 GLOFAS_V4_PROCESS_ID = 41
 GLOFAS_ENSEMBLE_MEMBERS = 50
-# A v4 issue EWDS has not published yet fails with this error. That is the
-# expected case while the legacy series catches up: the run carries on
-# quietly (the email and status page say the forecast was unavailable).
-# Any other reason for a missing forecast also lets the run carry on, but
-# is recorded as a run problem that fails the job at the end
-# (export_monitoring_status.py), so the on_failure email goes out.
-EWDS_NOT_PUBLISHED_ERROR = "MultiAdaptorNoDataError"
+# A v4 issue EWDS has not published yet fails at EWDS with this last line
+# (the 13 Dec 2026 legacy request, 14 Dec). That is the one expected
+# failure, and the run carries on quietly (the email and status page say
+# the forecast was unavailable), but only while it looks like a late issue:
+# the run is for today's or yesterday's issue, and the newest saved v4
+# forecast is at most GLOFAS_FORECAST_MAX_GAP_DAYS older. The same error
+# also comes from requests that can never succeed (the old-form request
+# failed this way every night from 10 Dec 2026), so past that gap it is
+# recorded. Any other failure is recorded at once. A recorded run problem
+# fails the job at the end (export_monitoring_status.py), so the
+# on_failure email goes out. See etl.forecast_failure_problem.
+EWDS_NOT_PUBLISHED_ERROR = "The job failed with: MultiAdaptorNoDataError"
+GLOFAS_FORECAST_MAX_GAP_DAYS = 2
 
 # EWDS queue limits for check_forecasts. Since the 2026-10-26 EWDS
 # "protection measures" one newly computed request can sit queued for hours

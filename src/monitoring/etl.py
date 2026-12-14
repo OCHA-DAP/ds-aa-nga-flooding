@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import ocha_stratus as stratus
 import pandas as pd
@@ -12,7 +12,9 @@ from src.constants import (
     ACTION_GAUGE_THRESHOLDS,
     ACTION_MIN_GAUGES,
     DATA_STAGE,
+    EWDS_NOT_PUBLISHED_ERROR,
     GLOFAS_ENSEMBLE_MEMBERS,
+    GLOFAS_FORECAST_MAX_GAP_DAYS,
     GLOFAS_V4_LEGACY_FROM,
     GLOFAS_V4_PROCESS_ID,
     PROJECT_PREFIX,
@@ -313,6 +315,67 @@ def get_latest_monitoring_date():
     return pd.Timestamp(result).to_pydatetime()
 
 
+def get_latest_forecast_issue(station_name):
+    """Issue date of the newest GloFAS forecast saved for the station, or
+    None."""
+    engine = stratus.get_engine(stage=DATA_STAGE)
+    with engine.connect() as con:
+        result = con.execute(
+            text(
+                f"select max(issued_date) from {DB_SCHEMA}.{DB_TABLE} "
+                "where src = :src"
+            ),
+            {"src": f"glofas_forecast_{station_name}"},
+        ).scalar()
+    return None if result is None else pd.Timestamp(result).date()
+
+
+def _is_ewds_no_data(exc):
+    if not isinstance(exc, requests.HTTPError):
+        return False
+    status = getattr(exc.response, "status_code", None) or 0
+    lines = str(exc).strip().splitlines()
+    return 400 <= status < 500 and lines[-1].strip() == (
+        EWDS_NOT_PUBLISHED_ERROR
+    )
+
+
+def forecast_failure_problem(exc, issued_date, station_name, today=None):
+    """Run-problem text for a failed GloFAS forecast, or None for the one
+    expected failure: a v4 issue EWDS has not published yet, for today's or
+    yesterday's run, while the newest saved v4 forecast is at most
+    GLOFAS_FORECAST_MAX_GAP_DAYS older (see EWDS_NOT_PUBLISHED_ERROR in
+    src/constants.py)."""
+    if not _is_ewds_no_data(exc):
+        return f"GloFAS forecast: {type(exc).__name__}: {exc}"
+    issued = pd.Timestamp(issued_date).date()
+    today = today or datetime.now(timezone.utc).date()
+    if (today - issued).days > 1:
+        return (
+            f"GloFAS v4 forecast issued {issued} is not on EWDS "
+            "(a past issue, so not a late one)"
+        )
+    try:
+        latest = get_latest_forecast_issue(station_name)
+    except Exception as e:
+        return (
+            f"GloFAS v4 forecast issued {issued} not published yet, and the "
+            f"newest saved forecast could not be read: {e}"
+        )
+    if latest is None:
+        return (
+            f"GloFAS v4 forecast issued {issued} not published yet, and no "
+            "GloFAS forecast has been saved before"
+        )
+    if (issued - latest).days > GLOFAS_FORECAST_MAX_GAP_DAYS:
+        return (
+            f"GloFAS v4 forecast issued {issued} not published yet; the "
+            f"newest saved v4 forecast was issued {latest}, so the forecast "
+            "branch of the readiness trigger has not been checked since"
+        )
+    return None
+
+
 def resolve_monitoring_date():
     """Monitoring date for the tasks downstream of check_forecasts.
 
@@ -438,9 +501,9 @@ def save_run_problems(monitoring_date, problems):
         "projects", DATA_STAGE, write=True
     )
     blob_name = _run_problems_blob_name(monitoring_date)
-    container.upload_blob(
-        blob_name, "\n".join(problems).encode(), overwrite=True
-    )
+    # One line per problem: EWDS errors span several lines
+    record = "\n".join(" ".join(p.split()) for p in problems)
+    container.upload_blob(blob_name, record.encode(), overwrite=True)
     if problems:
         print(f"Recorded {len(problems)} problem(s) in {blob_name}")
 

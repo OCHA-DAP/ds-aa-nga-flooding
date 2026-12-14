@@ -11,7 +11,6 @@ from src.constants import (
     ACTION_GAUGE_THRESHOLDS,
     DATA_STAGE,
     EWDS_FORECAST_MAX_WAIT_MIN,
-    EWDS_NOT_PUBLISHED_ERROR,
     EWDS_REANALYSIS_BUDGET_MIN,
     EWDS_REANALYSIS_MIN_WAIT_MIN,
 )
@@ -34,10 +33,10 @@ if __name__ == "__main__":
     # A missing forecast must not stop the run: the reanalysis branch of the
     # readiness trigger and the Google action trigger still evaluate, and
     # the email, chart and status page say the forecast was unavailable.
-    # Expected case, quiet: EWDS has not published the day's v4 issue yet
-    # (see EWDS_NOT_PUBLISHED_ERROR in src/constants.py). Any other failure
-    # (EWDS error or timeout, expired key, a v5 file, blob error, a bug) is
-    # recorded as a run problem, and
+    # Expected case, quiet: EWDS has not published the day's v4 issue yet,
+    # within limits (see EWDS_NOT_PUBLISHED_ERROR in src/constants.py). Any
+    # other failure (EWDS error or timeout, expired key, a v5 file, blob
+    # error, a bug) is recorded as a run problem, and
     # export_monitoring_status.py fails the job once the outputs have gone
     # out (see etl.save_run_problems).
     coords = glofas.get_coords(station_name)
@@ -62,8 +61,9 @@ if __name__ == "__main__":
             f"WARNING: no usable GloFAS v4 forecast for "
             f"{update_date_formatted}: {e}"
         )
-        if EWDS_NOT_PUBLISHED_ERROR not in str(e):
-            problems.append(f"GloFAS forecast: {type(e).__name__}: {e}")
+        problem = etl.forecast_failure_problem(e, update_date, station_name)
+        if problem:
+            problems.append(problem)
 
     # NOTE that we're saving the reanalysis data based on the day it was
     # MONITORED and NOT for the day that it is valid! The intermediate
