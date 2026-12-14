@@ -162,9 +162,9 @@ if __name__ == "__main__":
     # Last task of the riverine job: fail it, now that the email and status
     # page have gone out, if check_forecasts recorded run problems (a
     # trigger that could not be checked, or an unexpected GloFAS forecast
-    # failure). The on_failure email then reaches the maintainer. A v5 file
-    # returned for the v4 request is expected while EWDS has no v4 issues
-    # and is not a problem on its own. The record is looked up by the run's
+    # failure). The on_failure email then reaches the maintainer. A v4
+    # issue EWDS has not published yet is expected and is not a problem on
+    # its own. The record is looked up by the run's
     # MONITORING_DATE (the latest saved date if unset). Only on the blob
     # path (Databricks): there the status upload above has already
     # happened, while the GHA fallback still pushes the page after this

@@ -78,10 +78,13 @@ the legacy blob test CSV (it contains real team addresses).
   lags ~2–8 days; `check_forecasts.py` walks back up to 7 days and
   continues without reanalysis if none is available.
 - **GloFAS v5 is the operational forecast since the 9 Dec 2026 issue.**
-  EWDS has no v4 forecast issues after 8 Dec 2026 yet (its notice says they
-  will be added later), and a `version_4_0` request for such a day returns
-  the **v5 file**. The forecast request stays pinned to `version_4_0`, and
-  `etl.check_glofas_v4` rejects any GRIB unless **every** message has
+  EWDS (notice of 14 Dec 2026) publishes v4 forecasts as `version_4_0` for
+  issues up to 8 Dec 2026 and as `version_4_0_legacy` from the 9 Dec issue,
+  for 10 months after the v5 release; `etl.glofas_v4_system_version` picks
+  by issue date (`GLOFAS_V4_LEGACY_FROM`). Before that notice a
+  `version_4_0` request for a later day returned the **v5 file**, so the
+  request is not trusted: `etl.check_glofas_v4` rejects any GRIB unless
+  **every** message has
   `generatingProcessIdentifier` = `GLOFAS_V4_PROCESS_ID` (41 = v4, 42 = v5;
   ecCodes `configurationConcept.lisflood.def`), plus the requested date and
   message count. It runs before the blob upload, so rejected files are
@@ -89,8 +92,9 @@ the legacy blob test CSV (it contains real team addresses).
   the reanalysis branch and the Google action trigger still evaluate, and
   the email subject/body, chart and status page say the forecast was
   unavailable (`READINESS NOT CHECKED` when the reanalysis is missing too).
-  A v5 file is the expected case and stays quiet. Run problems (any other
-  forecast failure; no GloFAS forecast **and** no reanalysis; no Google
+  An issue EWDS has not published yet (`MultiAdaptorNoDataError`) is the
+  expected case and stays quiet. Run problems (any other forecast failure,
+  including a v5 file; no GloFAS forecast **and** no reanalysis; no Google
   forecasts) are written to blob `ds-aa-nga-flooding/monitoring/
   run_problems/<date>.txt` on every run (empty when none), and
   `export_status` (the last task) then fails the Databricks job after the

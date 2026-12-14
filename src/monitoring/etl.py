@@ -13,6 +13,7 @@ from src.constants import (
     ACTION_MIN_GAUGES,
     DATA_STAGE,
     GLOFAS_ENSEMBLE_MEMBERS,
+    GLOFAS_V4_LEGACY_FROM,
     GLOFAS_V4_PROCESS_ID,
     PROJECT_PREFIX,
     READINESS_GLOFAS_THRESH,
@@ -50,14 +51,13 @@ def get_glofas_forecast(
         print(f"File already exists: {forecast_blob_name}. Skipping download")
         return
     forecast_dataset = "cems-glofas-forecast"
-    # EWDS form since the GloFAS v5 release (Dec 2026): system_version is
-    # version_4_0 / version_5_0 ("operational" is gone), hydrological_model
+    # EWDS form since the GloFAS v5 release (Dec 2026): system_version
+    # names the GloFAS version ("operational" is gone), hydrological_model
     # is gone, forcing and timespan are required, and the variable is
-    # renamed. Pinned to v4, but EWDS may still answer with v5 data:
-    # process_glofas checks the version in the file (see
-    # GLOFAS_V4_PROCESS_ID in src/constants.py).
+    # renamed. Pinned to v4; check_glofas_v4 checks the version in the file
+    # (see GLOFAS_V4_LEGACY_FROM in src/constants.py).
     forecast_request = {
-        "system_version": ["version_4_0"],
+        "system_version": [glofas_v4_system_version(issued_date)],
         "forcing": ["ecmwf_ifs"],
         "product_type": ["ensemble_perturbed_forecasts"],
         "timespan": ["time_mean"],
@@ -89,6 +89,14 @@ def get_glofas_forecast(
             n_messages=GLOFAS_ENSEMBLE_MEMBERS * READINESS_MAX_LEADTIME,
         ),
     )
+
+
+def glofas_v4_system_version(issued_date):
+    """EWDS system_version of the GloFAS v4 forecast issued on
+    ``issued_date``: v4 issues from 9 Dec 2026 are a separate series."""
+    if pd.Timestamp(issued_date).date() >= GLOFAS_V4_LEGACY_FROM:
+        return "version_4_0_legacy"
+    return "version_4_0"
 
 
 def get_glofas_reanalysis(
