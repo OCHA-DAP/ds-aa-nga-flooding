@@ -1,4 +1,5 @@
 import os
+from datetime import date
 
 CERF_YEARS = [2013, 2018, 2022]
 ADAMAWA = "NG002"
@@ -175,13 +176,46 @@ ACTION_MIN_GAUGES = 6
 READINESS_GLOFAS_THRESH = 3132.0
 READINESS_MAX_LEADTIME = 12  # days
 
+# The readiness threshold is calibrated on GloFAS v4, so only v4 data may
+# reach it. GloFAS v5 is operational from the 9 Dec 2026 issue. EWDS
+# (notice of 14 Dec 2026) publishes the v4 forecasts as system_version
+# version_4_0 for issues up to 8 Dec 2026 and version_4_0_legacy for issues
+# from 9 Dec 2026, produced for 10 months after the v5 release. Before that
+# notice, a version_4_0 request for a later issue returned the v5 file (the
+# 13 Dec 2026 "v4" and v5 downloads were byte-identical), so the version in
+# the request is not trusted: etl.check_glofas_v4 reads the
+# generatingProcessIdentifier of every GRIB message and rejects anything
+# but v4. ecCodes (grib2/localConcepts/hydro/configurationConcept.lisflood
+# .def) defines 40 = GloFAS v3.1, 41 = v4.0, 42 = v5.0; observed 41 on the
+# version_4_0 issues 2026-11-20 and 2026-12-08, on the version_4_0_legacy
+# issue 2026-12-11 and on the intermediate reanalysis, 42 on v5. (Old-form
+# files carry 5: a legacy encoding, also rejected.) The 2026-12-08 issue
+# gave the same ensemble-mean values from the old and new request forms.
+GLOFAS_V4_LEGACY_FROM = date(2026, 12, 9)
+GLOFAS_V4_PROCESS_ID = 41
+GLOFAS_ENSEMBLE_MEMBERS = 50
+# A v4 issue EWDS has not published yet fails at EWDS with this last line
+# (the 13 Dec 2026 legacy request, 14 Dec). That is the one expected
+# failure, and the run carries on quietly (the email and status page say
+# the forecast was unavailable), but only while it looks like a late issue:
+# the run is for today's or yesterday's issue, and the newest saved v4
+# forecast is at most GLOFAS_FORECAST_MAX_GAP_DAYS older. The same error
+# also comes from requests that can never succeed (the old-form request
+# failed this way every night from 10 Dec 2026), so past that gap it is
+# recorded. Any other failure is recorded at once. A recorded run problem
+# fails the job at the end (export_monitoring_status.py), so the
+# on_failure email goes out. See etl.forecast_failure_problem.
+EWDS_NOT_PUBLISHED_ERROR = "The job failed with: MultiAdaptorNoDataError"
+GLOFAS_FORECAST_MAX_GAP_DAYS = 2
+
 # EWDS queue limits for check_forecasts. Since the 2026-10-26 EWDS
 # "protection measures" one newly computed request can sit queued for hours
 # (5h41m on the 2026-11-05 run). The reanalysis is supplementary: after
 # EWDS_REANALYSIS_BUDGET_MIN in total, give up and fall back to older days,
 # which earlier runs usually had computed and which then return in seconds.
-# The forecast is required: fail the run (on_failure email) rather than let
-# it drift towards the next 20:00 UTC schedule (max_concurrent_runs: 1).
+# The forecast wait is capped so the run doesn't drift towards the next
+# 20:00 UTC schedule (max_concurrent_runs: 1); after the cap the run carries
+# on without the forecast and reports it as unavailable (check_forecasts.py).
 # 600 min ends the forecast wait by 06:00 UTC, so even with the reanalysis
 # budget after it the run is off the account before the 10:00 UTC Somalia
 # run. Timed-out requests are deleted on EWDS. The GHA fallback workflow

@@ -71,6 +71,17 @@ if __name__ == "__main__":
         trigger_status = "READINESS TRIGGER REACHED"
         template_name = "readiness"
         email_type = "info"
+    elif not status["readiness_checked"]:
+        # Neither GloFAS forecast nor reanalysis: say so in the subject,
+        # not only in the body
+        trigger_status = "READINESS NOT CHECKED (NO GLOFAS DATA)"
+        template_name = "informational"
+        email_type = "info"
+    elif not status["glofas_forecast_available"]:
+        # Readiness was checked on the reanalysis only
+        trigger_status = "NOT ACTIVATED (GLOFAS FORECAST UNAVAILABLE)"
+        template_name = "informational"
+        email_type = "info"
     else:
         trigger_status = "NOT ACTIVATED"
         template_name = "informational"
@@ -122,6 +133,8 @@ if __name__ == "__main__":
             min_gauges=ACTION_MIN_GAUGES,
             readiness_forecast=status["readiness_forecast"],
             readiness_reanalysis=status["readiness_reanalysis"],
+            glofas_forecast_available=status["glofas_forecast_available"],
+            glofas_reanalysis_available=status["glofas_reanalysis_available"],
         )
 
         # "[test]" in the campaign name switches on the base_campaign

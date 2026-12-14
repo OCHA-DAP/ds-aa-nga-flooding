@@ -97,6 +97,9 @@ def export_riverine(prev):
         "readiness": result["readiness"],
         "readiness_forecast": result["readiness_forecast"],
         "readiness_reanalysis": result["readiness_reanalysis"],
+        "glofas_forecast_available": result["glofas_forecast_available"],
+        "glofas_reanalysis_available": result["glofas_reanalysis_available"],
+        "readiness_checked": result["readiness_checked"],
         "max_gauges_exceeding": result["max_gauges_exceeding"],
         "n_gauges_reporting": result["n_gauges_reporting"],
         "glofas_max": result["glofas_max"],
@@ -155,3 +158,28 @@ if __name__ == "__main__":
     print(f"Wrote {STATUS_PATH} (section: {args.section})")
     if STATUS_BLOB_PREFIX:
         _upload_status(f"{args.section}_latest.png")
+
+    # Last task of the riverine job: fail it, now that the email and status
+    # page have gone out, if check_forecasts recorded run problems (a
+    # trigger that could not be checked, or an unexpected GloFAS forecast
+    # failure). The on_failure email then reaches the maintainer. A v4
+    # issue EWDS has not published yet is expected and is not a problem on
+    # its own. The record is looked up by the run's
+    # MONITORING_DATE (the latest saved date if unset). Only on the blob
+    # path (Databricks): there the status upload above has already
+    # happened, while the GHA fallback still pushes the page after this
+    # script, so it only gets a warning.
+    if args.section == "riverine":
+        riverine = combined["riverine"]
+        check_date = os.getenv("MONITORING_DATE") or riverine["date"]
+        problems = etl.load_run_problems(
+            datetime.strptime(check_date, "%Y-%m-%d")
+        )
+        if problems:
+            message = (
+                f"Riverine run for {check_date}: the email and status page "
+                "went out, with these problems: " + "; ".join(problems)
+            )
+            if STATUS_BLOB_PREFIX:
+                raise RuntimeError(message)
+            print(f"WARNING: {message}")

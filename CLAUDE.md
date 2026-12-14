@@ -77,9 +77,35 @@ the legacy blob test CSV (it contains real team addresses).
   threshold is calibrated on v4 climatology). The intermediate product
   lags ~2–8 days; `check_forecasts.py` walks back up to 7 days and
   continues without reanalysis if none is available.
-- **When GloFAS v5 becomes the operational forecast** (`cems-glofas-forecast`
-  `system_version=operational` cannot be pinned), the readiness threshold
-  needs re-derivation/sanity-check against v5 climatology.
+- **GloFAS v5 is the operational forecast since the 9 Dec 2026 issue.**
+  EWDS (notice of 14 Dec 2026) publishes v4 forecasts as `version_4_0` for
+  issues up to 8 Dec 2026 and as `version_4_0_legacy` from the 9 Dec issue,
+  for 10 months after the v5 release; `etl.glofas_v4_system_version` picks
+  by issue date (`GLOFAS_V4_LEGACY_FROM`). Before that notice a
+  `version_4_0` request for a later day returned the **v5 file**, so the
+  request is not trusted: `etl.check_glofas_v4` rejects any GRIB unless
+  **every** message has
+  `generatingProcessIdentifier` = `GLOFAS_V4_PROCESS_ID` (41 = v4, 42 = v5;
+  ecCodes `configurationConcept.lisflood.def`), plus the requested date and
+  message count. It runs before the blob upload, so rejected files are
+  never stored. A missing or rejected forecast does **not** fail the run:
+  the reanalysis branch and the Google action trigger still evaluate, and
+  the email subject/body, chart and status page say the forecast was
+  unavailable (`READINESS NOT CHECKED` when the reanalysis is missing too).
+  A late issue stays quiet: EWDS fails the job with `MultiAdaptorNoDataError`,
+  the run is for today's or yesterday's issue, and the newest saved v4
+  forecast is at most `GLOFAS_FORECAST_MAX_GAP_DAYS` (2) days older
+  (`etl.forecast_failure_problem`; the same error also comes from requests
+  that can never succeed). Run problems (any other forecast failure,
+  including a v5 file or a lagging legacy series; no GloFAS forecast **and** no reanalysis; no Google
+  forecasts) are written to blob `ds-aa-nga-flooding/monitoring/
+  run_problems/<date>.txt` on every run (empty when none), and
+  `export_status` (the last task) then fails the Databricks job after the
+  outputs went out, so the on_failure email is sent. Rerunning only
+  `export_status` cannot clear it: rerun from `check_forecasts`. Moving the readiness
+  trigger to v5 means re-deriving the 3,132 m³/s threshold against v5
+  climatology (and checking the Wuroboki pixel on the v5 river network)
+  before changing the request or the version check.
 - **eccodes ≥2.47.0 required** (`requirements.txt`): post-v5 GRIBs carry an
   ECMWF local-section template older libeccodes can't parse. The GRIB data
   variable is picked generically in `etl.process_glofas` (name differs by

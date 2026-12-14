@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import ocha_stratus as stratus
 import pandas as pd
@@ -12,6 +12,12 @@ from src.constants import (
     ACTION_GAUGE_THRESHOLDS,
     ACTION_MIN_GAUGES,
     DATA_STAGE,
+    EWDS_NOT_PUBLISHED_ERROR,
+    GLOFAS_ENSEMBLE_MEMBERS,
+    GLOFAS_FORECAST_MAX_GAP_DAYS,
+    GLOFAS_V4_LEGACY_FROM,
+    GLOFAS_V4_PROCESS_ID,
+    PROJECT_PREFIX,
     READINESS_GLOFAS_THRESH,
     READINESS_MAX_LEADTIME,
 )
@@ -47,11 +53,17 @@ def get_glofas_forecast(
         print(f"File already exists: {forecast_blob_name}. Skipping download")
         return
     forecast_dataset = "cems-glofas-forecast"
+    # EWDS form since the GloFAS v5 release (Dec 2026): system_version
+    # names the GloFAS version ("operational" is gone), hydrological_model
+    # is gone, forcing and timespan are required, and the variable is
+    # renamed. Pinned to v4; check_glofas_v4 checks the version in the file
+    # (see GLOFAS_V4_LEGACY_FROM in src/constants.py).
     forecast_request = {
-        "system_version": ["operational"],
-        "hydrological_model": ["lisflood"],
+        "system_version": [glofas_v4_system_version(issued_date)],
+        "forcing": ["ecmwf_ifs"],
         "product_type": ["ensemble_perturbed_forecasts"],
-        "variable": "river_discharge_in_the_last_24_hours",
+        "timespan": ["time_mean"],
+        "variable": ["average_river_discharge_in_the_last_24_hours"],
         "year": [str(issued_date.year)],
         "month": [str(issued_date.month).zfill(2)],
         "day": [str(issued_date.day).zfill(2)],
@@ -71,7 +83,22 @@ def get_glofas_forecast(
         keep_local_copy=keep_local_copy,
         prod_dev=DATA_STAGE,
         max_wait_minutes=max_wait_minutes,
+        # Checked before the upload, so a rejected file never lands under
+        # the forecast blob name
+        validate=lambda path: check_glofas_v4(
+            path,
+            data_date=issued_date,
+            n_messages=GLOFAS_ENSEMBLE_MEMBERS * READINESS_MAX_LEADTIME,
+        ),
     )
+
+
+def glofas_v4_system_version(issued_date):
+    """EWDS system_version of the GloFAS v4 forecast issued on
+    ``issued_date``: v4 issues from 9 Dec 2026 are a separate series."""
+    if pd.Timestamp(issued_date).date() >= GLOFAS_V4_LEGACY_FROM:
+        return "version_4_0_legacy"
+    return "version_4_0"
 
 
 def get_glofas_reanalysis(
@@ -116,6 +143,9 @@ def get_glofas_reanalysis(
         keep_local_copy=keep_local_copy,
         prod_dev=DATA_STAGE,
         max_wait_minutes=max_wait_minutes,
+        validate=lambda path: check_glofas_v4(
+            path, data_date=issued_date, n_messages=1
+        ),
     )
 
 
@@ -168,7 +198,65 @@ def get_google_forecasts(gauge_ids, issued_date):
     return df
 
 
+class GlofasFileError(ValueError):
+    """A downloaded GloFAS GRIB is not the file that was requested."""
+
+
+class GlofasVersionError(GlofasFileError):
+    """The GRIB holds GloFAS data other than v4 (see GLOFAS_V4_PROCESS_ID
+    in src/constants.py)."""
+
+    def __init__(self, message, process_ids):
+        super().__init__(message)
+        self.process_ids = process_ids
+
+
+def check_glofas_v4(path, data_date=None, n_messages=None):
+    """Raise unless every GRIB message in ``path`` is GloFAS v4.
+
+    Reads every message: cfgrib takes attributes from the first message
+    only, so a file mixing versions would pass a check on the opened
+    dataset. With ``data_date`` every message must carry that date, and
+    with ``n_messages`` the file must hold exactly that many messages.
+    """
+    # Imported here: only the GloFAS download/processing steps need
+    # libeccodes, not the other tasks that import this module
+    import eccodes
+
+    process_ids, data_dates, count = set(), set(), 0
+    with open(path, "rb") as f:
+        while (handle := eccodes.codes_grib_new_from_file(f)) is not None:
+            try:
+                process_ids.add(
+                    eccodes.codes_get(handle, "generatingProcessIdentifier")
+                )
+                data_dates.add(eccodes.codes_get(handle, "dataDate"))
+                count += 1
+            finally:
+                eccodes.codes_release(handle)
+    if process_ids != {GLOFAS_V4_PROCESS_ID}:
+        raise GlofasVersionError(
+            f"{path}: GRIB generatingProcessIdentifier "
+            f"{sorted(process_ids)}, expected only {GLOFAS_V4_PROCESS_ID} "
+            "(GloFAS v4). The readiness threshold is calibrated on v4.",
+            process_ids,
+        )
+    if data_date is not None:
+        expected = int(data_date.strftime("%Y%m%d"))
+        if data_dates != {expected}:
+            raise GlofasFileError(
+                f"{path}: GRIB dataDate {sorted(data_dates)}, "
+                f"expected {expected}"
+            )
+    if n_messages is not None and count != n_messages:
+        raise GlofasFileError(
+            f"{path}: {count} GRIB messages, expected {n_messages}"
+        )
+
+
 def process_glofas(blob_name, data_type, station_name):
+    # Also checked before upload; checked again for files read back here
+    check_glofas_v4(f"temp/{blob_name}")
     ds = xr.open_dataset(
         f"temp/{blob_name}",
         engine="cfgrib",
@@ -177,9 +265,9 @@ def process_glofas(blob_name, data_type, station_name):
             "indexpath": "",
         },
     )
-    # The discharge variable's GRIB name differs between products (dis24 for
-    # the forecast, a renamed average-discharge variable for the post-v5
-    # reanalysis), so take the single data variable generically
+    # The discharge variable's GRIB name has changed between request forms
+    # (dis24 in the old forecast form, avg_dis in the current one), so take
+    # the single data variable generically
     var_name = list(ds.data_vars)[0]
     ds = ds[var_name]
     # Take the ensemble mean if forecast
@@ -225,6 +313,70 @@ def get_latest_monitoring_date():
     if result is None:
         raise Exception(f"No data found in {DB_SCHEMA}.{DB_TABLE}")
     return pd.Timestamp(result).to_pydatetime()
+
+
+def get_latest_forecast_issue(station_name):
+    """Issue date of the newest GloFAS forecast saved for the station, or
+    None."""
+    engine = stratus.get_engine(stage=DATA_STAGE)
+    with engine.connect() as con:
+        result = con.execute(
+            text(
+                f"select max(issued_date) from {DB_SCHEMA}.{DB_TABLE} "
+                "where src = :src"
+            ),
+            {"src": f"glofas_forecast_{station_name}"},
+        ).scalar()
+    return None if result is None else pd.Timestamp(result).date()
+
+
+def _is_ewds_no_data(exc):
+    if not isinstance(exc, requests.HTTPError):
+        return False
+    status = getattr(exc.response, "status_code", None) or 0
+    lines = str(exc).strip().splitlines()
+    return (
+        400 <= status < 500
+        and bool(lines)
+        and lines[-1].strip() == EWDS_NOT_PUBLISHED_ERROR
+    )
+
+
+def forecast_failure_problem(exc, issued_date, station_name, today=None):
+    """Run-problem text for a failed GloFAS forecast, or None for the one
+    expected failure: a v4 issue EWDS has not published yet, for today's or
+    yesterday's run, while the newest saved v4 forecast is at most
+    GLOFAS_FORECAST_MAX_GAP_DAYS older (see EWDS_NOT_PUBLISHED_ERROR in
+    src/constants.py)."""
+    if not _is_ewds_no_data(exc):
+        return f"GloFAS forecast: {type(exc).__name__}: {exc}"
+    issued = pd.Timestamp(issued_date).date()
+    today = today or datetime.now(timezone.utc).date()
+    if (today - issued).days not in (0, 1):
+        return (
+            f"GloFAS v4 forecast issued {issued} is not on EWDS (not "
+            f"today's or yesterday's issue, so not a late one; today is "
+            f"{today})"
+        )
+    try:
+        latest = get_latest_forecast_issue(station_name)
+    except Exception as e:
+        return (
+            f"GloFAS v4 forecast issued {issued} not published yet, and the "
+            f"newest saved forecast could not be read: {e}"
+        )
+    if latest is None:
+        return (
+            f"GloFAS v4 forecast issued {issued} not published yet, and no "
+            "GloFAS forecast has been saved before"
+        )
+    if (issued - latest).days > GLOFAS_FORECAST_MAX_GAP_DAYS:
+        return (
+            f"GloFAS v4 forecast issued {issued} not published yet; the "
+            f"newest saved v4 forecast was issued {latest}, so the forecast "
+            "branch of the readiness trigger has not been checked since"
+        )
+    return None
 
 
 def resolve_monitoring_date():
@@ -273,6 +425,13 @@ def evaluate_trigger(df):
     df_glofas = df[df.src.str.contains("glofas_forecast")].copy()
     df_reanalysis = df[df.src.str.contains("glofas_reanalysis")].copy()
     df_google = df[df.src.str.startswith("grrr_")].copy()
+    # check_forecasts saves the day without a forecast when no usable v4
+    # forecast was available; readiness then rests on the reanalysis alone
+    glofas_forecast_available = bool(len(df_glofas))
+    glofas_reanalysis_available = bool(len(df_reanalysis))
+    readiness_checked = (
+        glofas_forecast_available or glofas_reanalysis_available
+    )
 
     # Coerce as the database returns plain dates
     leadtime_days = (
@@ -288,8 +447,12 @@ def evaluate_trigger(df):
     )
     readiness = readiness_forecast | readiness_reanalysis
 
-    df_google["threshold"] = df_google.src.str.removeprefix("grrr_").map(
-        ACTION_GAUGE_THRESHOLDS
+    # astype(float): with no Google rows the mapped column is string-typed,
+    # and comparing it with the values raises on pandas 3
+    df_google["threshold"] = (
+        df_google.src.str.removeprefix("grrr_")
+        .map(ACTION_GAUGE_THRESHOLDS)
+        .astype(float)
     )
     df_google = df_google.dropna(subset=["threshold"])
     df_google["exceeds"] = df_google.value > df_google.threshold
@@ -301,6 +464,9 @@ def evaluate_trigger(df):
         "readiness": readiness,
         "readiness_forecast": readiness_forecast,
         "readiness_reanalysis": readiness_reanalysis,
+        "glofas_forecast_available": glofas_forecast_available,
+        "glofas_reanalysis_available": glofas_reanalysis_available,
+        "readiness_checked": readiness_checked,
         "max_gauges_exceeding": max_gauges,
         "max_gauges_date": (
             daily_counts.idxmax() if len(daily_counts) else None
@@ -317,3 +483,38 @@ def evaluate_trigger(df):
 
 def check_trigger_status(monitoring_date):
     return evaluate_trigger(get_database_forecast(monitoring_date))
+
+
+def _run_problems_blob_name(monitoring_date):
+    return (
+        f"{PROJECT_PREFIX}/monitoring/run_problems/"
+        f"{monitoring_date.strftime('%Y-%m-%d')}.txt"
+    )
+
+
+def save_run_problems(monitoring_date, problems):
+    """Record what check_forecasts could not check for ``monitoring_date``,
+    one problem per line. Written on every run, empty when there is
+    nothing to report, so a rerun replaces an earlier record (an upload
+    only: no read or delete permission needed on the write token).
+    export_monitoring_status.py fails the job on a non-empty record, after
+    the email and status page have gone out, so the on_failure email is
+    sent."""
+    container = stratus.get_container_client(
+        "projects", DATA_STAGE, write=True
+    )
+    blob_name = _run_problems_blob_name(monitoring_date)
+    # One line per problem: EWDS errors span several lines
+    record = "\n".join(" ".join(p.split()) for p in problems)
+    container.upload_blob(blob_name, record.encode(), overwrite=True)
+    if problems:
+        print(f"Recorded {len(problems)} problem(s) in {blob_name}")
+
+
+def load_run_problems(monitoring_date):
+    container = stratus.get_container_client("projects", DATA_STAGE)
+    blob = container.get_blob_client(_run_problems_blob_name(monitoring_date))
+    if not blob.exists():
+        return []
+    text = blob.download_blob().readall().decode()
+    return [line for line in text.splitlines() if line.strip()]

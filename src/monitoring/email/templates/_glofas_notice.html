@@ -1,0 +1,9 @@
+{% if not glofas_forecast_available %}
+<div style="padding:8px 10px;margin:10px 0;background-color:#FFF4E0;border-left:4px solid #d48f2a;">
+  <p style="margin:0;">
+    <b>GloFAS forecast unavailable.</b> No usable GloFAS version 4 forecast issued on {{ pub_date }} could be retrieved for this check, so the forecast part of the readiness trigger was not checked. The readiness threshold is calibrated on GloFAS version 4, and forecasts from other versions are not used.
+    {% if glofas_reanalysis_available %}The readiness trigger was checked against the latest GloFAS reanalysis only, which describes river flow a few days ago.{% else %}No GloFAS reanalysis was available either, so the readiness trigger was not checked today.{% endif %}
+    {% if n_gauges_reporting %}The action trigger uses Google Flood Hub and was checked as usual.{% else %}No Google Flood Hub forecasts were returned either, so the action trigger was not checked today.{% endif %}
+  </p>
+</div>
+{% endif %}
