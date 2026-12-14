@@ -92,12 +92,21 @@ the legacy blob test CSV (it contains real team addresses).
   the reanalysis branch and the Google action trigger still evaluate, and
   the email subject/body, chart and status page say the forecast was
   unavailable (`READINESS NOT CHECKED` when the reanalysis is missing too).
-  A late issue stays quiet: EWDS fails the job with `MultiAdaptorNoDataError`,
-  the run is for today's or yesterday's issue, and the newest saved v4
-  forecast is at most `GLOFAS_FORECAST_MAX_GAP_DAYS` (2) days older
-  (`etl.forecast_failure_problem`; the same error also comes from requests
-  that can never succeed). Run problems (any other forecast failure,
-  including a v5 file or a lagging legacy series; no GloFAS forecast **and** no reanalysis; no Google
+  The legacy series is published a few days late, so the run uses the
+  **newest v4 issue EWDS lists** (dataset constraints, no download job) at
+  most `GLOFAS_FORECAST_MAX_AGE_DAYS` (7) before the monitoring date, with
+  lead times counted from that issue (`etl.fetch_latest_v4_forecast`;
+  decided 14 Dec 2026). The forecast blob is named by its issue date; the
+  email, chart and status page show the issue date. A rerun that saves a different
+  issue (newer, or older after a fallback) leaves the first issue's other
+  valid dates in the table (the upsert key has no issue date), so
+  `etl.get_database_forecast` keeps, per forecast source, the issue with
+  the most rows, which is the one saved last; the 60 min forecast wait
+  (`EWDS_FORECAST_MAX_WAIT_MIN`) covers all the issues
+  tried. A listed issue EWDS has
+  no data for (`MultiAdaptorNoDataError`) falls back to the next older one,
+  two issues at most. Run problems (any forecast failure, including no v4
+  issue in the past week and a v5 file; no GloFAS forecast **and** no reanalysis; no Google
   forecasts) are written to blob `ds-aa-nga-flooding/monitoring/
   run_problems/<date>.txt` on every run (empty when none), and
   `export_status` (the last task) then fails the Databricks job after the

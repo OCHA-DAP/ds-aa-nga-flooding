@@ -154,7 +154,10 @@ def readiness_subplot(ax, df_glofas, df_reanalysis, status):
             linewidth=2,
             markersize=3.5,
             color=HDX_PRIMARY,
-            label="GloFAS forecast (ensemble mean)",
+            label=(
+                "GloFAS forecast issued "
+                f"{status['glofas_forecast_issued']} (ensemble mean)"
+            ),
         )
         # annotate the peak forecast value only
         peak = df_glofas.loc[df_glofas["value"].idxmax()]

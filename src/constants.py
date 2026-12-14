@@ -194,34 +194,36 @@ READINESS_MAX_LEADTIME = 12  # days
 GLOFAS_V4_LEGACY_FROM = date(2026, 12, 9)
 GLOFAS_V4_PROCESS_ID = 41
 GLOFAS_ENSEMBLE_MEMBERS = 50
-# A v4 issue EWDS has not published yet fails at EWDS with this last line
-# (the 13 Dec 2026 legacy request, 14 Dec). That is the one expected
-# failure, and the run carries on quietly (the email and status page say
-# the forecast was unavailable), but only while it looks like a late issue:
-# the run is for today's or yesterday's issue, and the newest saved v4
-# forecast is at most GLOFAS_FORECAST_MAX_GAP_DAYS older. The same error
-# also comes from requests that can never succeed (the old-form request
-# failed this way every night from 10 Dec 2026), so past that gap it is
-# recorded. Any other failure is recorded at once. A recorded run problem
-# fails the job at the end (export_monitoring_status.py), so the
-# on_failure email goes out. See etl.forecast_failure_problem.
-EWDS_NOT_PUBLISHED_ERROR = "The job failed with: MultiAdaptorNoDataError"
-GLOFAS_FORECAST_MAX_GAP_DAYS = 2
+# EWDS publishes the version_4_0_legacy issues a few days late (on 14 Dec
+# 2026 the newest was the 11 Dec issue, while v5 had 14 Dec). The run
+# therefore uses the newest v4 issue EWDS lists (dataset constraints, no
+# download job) at most GLOFAS_FORECAST_MAX_AGE_DAYS before the monitoring
+# date, with lead times counted from that issue (decided 14 Dec 2026).
+# Past that age the forecast counts as unavailable and is a run problem,
+# which fails the job at the end (export_monitoring_status.py) after the
+# outputs have gone out. A listed issue whose download fails with
+# EWDS_NO_DATA_ERROR (listed but not retrievable) falls back to the next
+# older listed issue, up to GLOFAS_FORECAST_MAX_TRIES issues in all; any
+# other download failure does not, so a slow EWDS queue is waited out once.
+GLOFAS_FORECAST_MAX_AGE_DAYS = 7
+GLOFAS_FORECAST_MAX_TRIES = 2
+EWDS_NO_DATA_ERROR = "The job failed with: MultiAdaptorNoDataError"
 
 # EWDS queue limits for check_forecasts. Since the 2026-10-26 EWDS
 # "protection measures" one newly computed request can sit queued for hours
 # (5h41m on the 2026-11-05 run). The reanalysis is supplementary: after
 # EWDS_REANALYSIS_BUDGET_MIN in total, give up and fall back to older days,
 # which earlier runs usually had computed and which then return in seconds.
-# The forecast wait is capped so the run doesn't drift towards the next
-# 20:00 UTC schedule (max_concurrent_runs: 1); after the cap the run carries
-# on without the forecast and reports it as unavailable (check_forecasts.py).
-# 600 min ends the forecast wait by 06:00 UTC, so even with the reanalysis
-# budget after it the run is off the account before the 10:00 UTC Somalia
-# run. Timed-out requests are deleted on EWDS. The GHA fallback workflow
-# lowers both to fit the runner's 6 h job limit.
+# The forecast wait is capped too: after the cap the run carries on without
+# the forecast and reports it as unavailable (check_forecasts.py). Both are
+# 60 min (cut from 600 and 180 on 14 Dec 2026 to keep the job cluster
+# from running for hours): a normal night's whole check_forecasts task
+# takes 12-29 min, cluster start included, and a forecast hours late is no
+# use to an evening email. On the 25 Nov 2026 slow-queue night the 600 min
+# cap was reached (Chad, with no cap, ran 18.5 h). Timed-out requests are
+# deleted on EWDS.
 EWDS_REANALYSIS_BUDGET_MIN = float(
-    os.getenv("EWDS_REANALYSIS_BUDGET_MIN", "180")
+    os.getenv("EWDS_REANALYSIS_BUDGET_MIN", "60")
 )
 # After the budget is spent, each remaining older day still gets this long:
 # enough for an already-computed result, not for a new one. A day whose
@@ -230,7 +232,7 @@ EWDS_REANALYSIS_BUDGET_MIN = float(
 # costs a WARNING, not the run (readiness forecast + action still evaluate).
 EWDS_REANALYSIS_MIN_WAIT_MIN = 2.0
 EWDS_FORECAST_MAX_WAIT_MIN = float(
-    os.getenv("EWDS_FORECAST_MAX_WAIT_MIN", "600")
+    os.getenv("EWDS_FORECAST_MAX_WAIT_MIN", "60")
 )
 
 # --- Listmonk email dispatch ---

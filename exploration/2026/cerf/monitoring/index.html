@@ -215,9 +215,13 @@
       else if (glofasMissing && !r.glofas_reanalysis_available) { cls = "unknown"; label = "Readiness not checked · no GloFAS data"; }
       else if (glofasMissing) { cls = "unknown"; label = "Not activated · GloFAS forecast unavailable"; }
 
-      const glofasNote = !glofasMissing ? "" : r.glofas_reanalysis_available
-        ? `<div class="note badge badge-warn">No GloFAS version 4 forecast was available for this date, so the readiness trigger was checked against the GloFAS reanalysis only.</div>`
-        : `<div class="note badge badge-warn">No GloFAS version 4 forecast or reanalysis was available for this date, so the readiness trigger could not be checked.</div>`;
+      // Older issue: the legacy v4 series is published a few days late
+      const olderIssue = !glofasMissing && r.glofas_forecast_issued && r.glofas_forecast_issued !== r.date;
+      const glofasNote = !glofasMissing
+        ? (olderIssue ? `<div class="note badge">GloFAS forecast issued ${r.glofas_forecast_issued}: GloFAS version 4 forecasts are published a few days late, and the readiness trigger uses the newest one.</div>` : "")
+        : r.glofas_reanalysis_available
+        ? `<div class="note badge badge-warn">No GloFAS version 4 forecast from the past week was available, so the readiness trigger was checked against the GloFAS reanalysis only.</div>`
+        : `<div class="note badge badge-warn">No GloFAS version 4 forecast from the past week, and no reanalysis, was available, so the readiness trigger could not be checked.</div>`;
 
       return `
         <div class="section">

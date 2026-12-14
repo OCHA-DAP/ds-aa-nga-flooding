@@ -1,6 +1,8 @@
 import os
-from datetime import datetime, timedelta, timezone
+import time
+from datetime import date, datetime, timedelta
 
+import cdsapi
 import ocha_stratus as stratus
 import pandas as pd
 import requests
@@ -12,9 +14,10 @@ from src.constants import (
     ACTION_GAUGE_THRESHOLDS,
     ACTION_MIN_GAUGES,
     DATA_STAGE,
-    EWDS_NOT_PUBLISHED_ERROR,
+    EWDS_NO_DATA_ERROR,
     GLOFAS_ENSEMBLE_MEMBERS,
-    GLOFAS_FORECAST_MAX_GAP_DAYS,
+    GLOFAS_FORECAST_MAX_AGE_DAYS,
+    GLOFAS_FORECAST_MAX_TRIES,
     GLOFAS_V4_LEGACY_FROM,
     GLOFAS_V4_PROCESS_ID,
     PROJECT_PREFIX,
@@ -60,10 +63,7 @@ def get_glofas_forecast(
     # (see GLOFAS_V4_LEGACY_FROM in src/constants.py).
     forecast_request = {
         "system_version": [glofas_v4_system_version(issued_date)],
-        "forcing": ["ecmwf_ifs"],
-        "product_type": ["ensemble_perturbed_forecasts"],
-        "timespan": ["time_mean"],
-        "variable": ["average_river_discharge_in_the_last_24_hours"],
+        **FORECAST_FORM,
         "year": [str(issued_date.year)],
         "month": [str(issued_date.month).zfill(2)],
         "day": [str(issued_date.day).zfill(2)],
@@ -91,6 +91,101 @@ def get_glofas_forecast(
             n_messages=GLOFAS_ENSEMBLE_MEMBERS * READINESS_MAX_LEADTIME,
         ),
     )
+
+
+# Request keys shared by the forecast download and the availability lookup
+FORECAST_FORM = {
+    "forcing": ["ecmwf_ifs"],
+    "product_type": ["ensemble_perturbed_forecasts"],
+    "timespan": ["time_mean"],
+    "variable": ["average_river_discharge_in_the_last_24_hours"],
+}
+
+
+class NoRecentForecastError(RuntimeError):
+    """EWDS lists no GloFAS v4 forecast issue recent enough to use."""
+
+
+def listed_v4_issues(start, end):
+    """GloFAS v4 forecast issue dates EWDS lists from ``start`` to ``end``
+    (dates, inclusive), newest first. Reads the dataset's constraints, one
+    call per series and month, without starting a download job. Uses the
+    bounded retry settings: the default client retries a 5xx for hours."""
+    client = cdsapi.Client(**cds_utils._BOUNDED_CLIENT_KWARGS).client
+    days = pd.date_range(start, end, freq="D")
+    listed = set()
+    for version, year, month in sorted(
+        {(glofas_v4_system_version(d), d.year, d.month) for d in days}
+    ):
+        available = client.apply_constraints(
+            "cems-glofas-forecast",
+            {
+                **FORECAST_FORM,
+                "system_version": [version],
+                "year": [str(year)],
+                "month": [f"{month:02d}"],
+            },
+        )
+        for day in available.get("day", []):
+            d = date(year, month, int(day))
+            # Only the days that belong to the series asked for
+            if glofas_v4_system_version(d) == version:
+                listed.add(d)
+    return sorted((d for d in listed if start <= d <= end), reverse=True)
+
+
+def is_ewds_no_data(exc):
+    """True if ``exc`` is the EWDS job failure for a request that matched
+    no data (see EWDS_NO_DATA_ERROR in src/constants.py)."""
+    if not isinstance(exc, requests.HTTPError):
+        return False
+    status = getattr(exc.response, "status_code", None) or 0
+    lines = str(exc).strip().splitlines()
+    return (
+        400 <= status < 500
+        and bool(lines)
+        and lines[-1].strip() == EWDS_NO_DATA_ERROR
+    )
+
+
+def fetch_latest_v4_forecast(station_name, coords, monitoring_date, **kwargs):
+    """Download the newest GloFAS v4 forecast issue EWDS lists at most
+    GLOFAS_FORECAST_MAX_AGE_DAYS before ``monitoring_date`` (never after
+    it). Returns ``(issue_date, blob_name)``; ``kwargs`` go to
+    get_glofas_forecast. Raises NoRecentForecastError if no issue is
+    listed; a listed issue that EWDS has no data for falls back to the next
+    older one (see GLOFAS_FORECAST_MAX_TRIES). A ``max_wait_minutes`` in
+    ``kwargs`` is one deadline for all the issues tried."""
+    max_wait = kwargs.get("max_wait_minutes")
+    started = time.monotonic()
+    end = pd.Timestamp(monitoring_date).date()
+    start = end - timedelta(days=GLOFAS_FORECAST_MAX_AGE_DAYS)
+    issues = listed_v4_issues(start, end)
+    if not issues:
+        raise NoRecentForecastError(
+            f"EWDS lists no GloFAS v4 forecast issued from {start} to {end}"
+        )
+    for i, issue in enumerate(issues[:GLOFAS_FORECAST_MAX_TRIES]):
+        blob_name = get_blob_name("forecast", station_name, issue)
+        print(f"GloFAS v4 forecast: trying the {issue} issue")
+        if max_wait is not None:
+            remaining = max_wait - (time.monotonic() - started) / 60
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"no time left to try the {issue} issue (one "
+                    f"{max_wait:.0f} min deadline for all issues)"
+                )
+            kwargs["max_wait_minutes"] = remaining
+        try:
+            get_glofas_forecast(
+                blob_name, coords, pd.Timestamp(issue), **kwargs
+            )
+            return issue, blob_name
+        except Exception as e:
+            last = i == min(len(issues), GLOFAS_FORECAST_MAX_TRIES) - 1
+            if last or not is_ewds_no_data(e):
+                raise
+            print(f"WARNING: EWDS has no data for the {issue} issue: {e}")
 
 
 def glofas_v4_system_version(issued_date):
@@ -300,6 +395,26 @@ def get_database_forecast(monitoring_date):
         )
     if len(df) == 0:
         raise Exception(f"No data saved for {monitoring_date}")
+    # A rerun can save a different forecast issue than the first run for
+    # the same monitoring date (newer once it is listed, or older after a
+    # no-data fallback), and the upsert only replaces the valid dates both
+    # issues share. The issue saved last is the only one with all its
+    # valid dates, so keep, per forecast source, the issue with the most
+    # rows (the newest on a tie).
+    is_forecast = df.src.str.contains("glofas_forecast")
+    if is_forecast.any():
+        issued = pd.to_datetime(df.issued_date)
+        kept = (
+            pd.DataFrame({"src": df.src, "issued": issued})[is_forecast]
+            .value_counts()
+            .reset_index(name="n")
+            .sort_values(["n", "issued"])
+            .drop_duplicates("src", keep="last")
+        )
+        in_kept = pd.MultiIndex.from_arrays([df.src, issued]).isin(
+            pd.MultiIndex.from_frame(kept[["src", "issued"]])
+        )
+        df = df[~is_forecast | in_kept].reset_index(drop=True)
     return df
 
 
@@ -313,70 +428,6 @@ def get_latest_monitoring_date():
     if result is None:
         raise Exception(f"No data found in {DB_SCHEMA}.{DB_TABLE}")
     return pd.Timestamp(result).to_pydatetime()
-
-
-def get_latest_forecast_issue(station_name):
-    """Issue date of the newest GloFAS forecast saved for the station, or
-    None."""
-    engine = stratus.get_engine(stage=DATA_STAGE)
-    with engine.connect() as con:
-        result = con.execute(
-            text(
-                f"select max(issued_date) from {DB_SCHEMA}.{DB_TABLE} "
-                "where src = :src"
-            ),
-            {"src": f"glofas_forecast_{station_name}"},
-        ).scalar()
-    return None if result is None else pd.Timestamp(result).date()
-
-
-def _is_ewds_no_data(exc):
-    if not isinstance(exc, requests.HTTPError):
-        return False
-    status = getattr(exc.response, "status_code", None) or 0
-    lines = str(exc).strip().splitlines()
-    return (
-        400 <= status < 500
-        and bool(lines)
-        and lines[-1].strip() == EWDS_NOT_PUBLISHED_ERROR
-    )
-
-
-def forecast_failure_problem(exc, issued_date, station_name, today=None):
-    """Run-problem text for a failed GloFAS forecast, or None for the one
-    expected failure: a v4 issue EWDS has not published yet, for today's or
-    yesterday's run, while the newest saved v4 forecast is at most
-    GLOFAS_FORECAST_MAX_GAP_DAYS older (see EWDS_NOT_PUBLISHED_ERROR in
-    src/constants.py)."""
-    if not _is_ewds_no_data(exc):
-        return f"GloFAS forecast: {type(exc).__name__}: {exc}"
-    issued = pd.Timestamp(issued_date).date()
-    today = today or datetime.now(timezone.utc).date()
-    if (today - issued).days not in (0, 1):
-        return (
-            f"GloFAS v4 forecast issued {issued} is not on EWDS (not "
-            f"today's or yesterday's issue, so not a late one; today is "
-            f"{today})"
-        )
-    try:
-        latest = get_latest_forecast_issue(station_name)
-    except Exception as e:
-        return (
-            f"GloFAS v4 forecast issued {issued} not published yet, and the "
-            f"newest saved forecast could not be read: {e}"
-        )
-    if latest is None:
-        return (
-            f"GloFAS v4 forecast issued {issued} not published yet, and no "
-            "GloFAS forecast has been saved before"
-        )
-    if (issued - latest).days > GLOFAS_FORECAST_MAX_GAP_DAYS:
-        return (
-            f"GloFAS v4 forecast issued {issued} not published yet; the "
-            f"newest saved v4 forecast was issued {latest}, so the forecast "
-            "branch of the readiness trigger has not been checked since"
-        )
-    return None
 
 
 def resolve_monitoring_date():
@@ -428,6 +479,11 @@ def evaluate_trigger(df):
     # check_forecasts saves the day without a forecast when no usable v4
     # forecast was available; readiness then rests on the reanalysis alone
     glofas_forecast_available = bool(len(df_glofas))
+    glofas_forecast_issued = (
+        str(pd.Timestamp(df_glofas.issued_date.max()).date())
+        if glofas_forecast_available
+        else None
+    )
     glofas_reanalysis_available = bool(len(df_reanalysis))
     readiness_checked = (
         glofas_forecast_available or glofas_reanalysis_available
@@ -465,6 +521,7 @@ def evaluate_trigger(df):
         "readiness_forecast": readiness_forecast,
         "readiness_reanalysis": readiness_reanalysis,
         "glofas_forecast_available": glofas_forecast_available,
+        "glofas_forecast_issued": glofas_forecast_issued,
         "glofas_reanalysis_available": glofas_reanalysis_available,
         "readiness_checked": readiness_checked,
         "max_gauges_exceeding": max_gauges,
