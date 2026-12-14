@@ -335,8 +335,10 @@ def _is_ewds_no_data(exc):
         return False
     status = getattr(exc.response, "status_code", None) or 0
     lines = str(exc).strip().splitlines()
-    return 400 <= status < 500 and lines[-1].strip() == (
-        EWDS_NOT_PUBLISHED_ERROR
+    return (
+        400 <= status < 500
+        and bool(lines)
+        and lines[-1].strip() == EWDS_NOT_PUBLISHED_ERROR
     )
 
 
@@ -350,10 +352,11 @@ def forecast_failure_problem(exc, issued_date, station_name, today=None):
         return f"GloFAS forecast: {type(exc).__name__}: {exc}"
     issued = pd.Timestamp(issued_date).date()
     today = today or datetime.now(timezone.utc).date()
-    if (today - issued).days > 1:
+    if (today - issued).days not in (0, 1):
         return (
-            f"GloFAS v4 forecast issued {issued} is not on EWDS "
-            "(a past issue, so not a late one)"
+            f"GloFAS v4 forecast issued {issued} is not on EWDS (not "
+            f"today's or yesterday's issue, so not a late one; today is "
+            f"{today})"
         )
     try:
         latest = get_latest_forecast_issue(station_name)

@@ -61,7 +61,15 @@ if __name__ == "__main__":
             f"WARNING: no usable GloFAS v4 forecast for "
             f"{update_date_formatted}: {e}"
         )
-        problem = etl.forecast_failure_problem(e, update_date, station_name)
+        try:
+            problem = etl.forecast_failure_problem(
+                e, update_date, station_name
+            )
+        except Exception as e2:
+            problem = (
+                f"GloFAS forecast: {type(e).__name__}: {e} (classifying "
+                f"the failure also failed: {e2})"
+            )
         if problem:
             problems.append(problem)
 
