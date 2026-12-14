@@ -98,6 +98,7 @@ def export_riverine(prev):
         "readiness_forecast": result["readiness_forecast"],
         "readiness_reanalysis": result["readiness_reanalysis"],
         "glofas_forecast_available": result["glofas_forecast_available"],
+        "glofas_forecast_issued": result["glofas_forecast_issued"],
         "glofas_reanalysis_available": result["glofas_reanalysis_available"],
         "readiness_checked": result["readiness_checked"],
         "max_gauges_exceeding": result["max_gauges_exceeding"],

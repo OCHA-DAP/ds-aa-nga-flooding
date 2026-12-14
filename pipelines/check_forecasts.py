@@ -30,24 +30,22 @@ if __name__ == "__main__":
     overwrite = True
 
     # --- 1. GloFAS forecast + reanalysis at Wuroboki (readiness trigger)...
-    # A missing forecast must not stop the run: the reanalysis branch of the
-    # readiness trigger and the Google action trigger still evaluate, and
-    # the email, chart and status page say the forecast was unavailable.
-    # Expected case, quiet: EWDS has not published the day's v4 issue yet,
-    # within limits (see EWDS_NOT_PUBLISHED_ERROR in src/constants.py). Any
-    # other failure (EWDS error or timeout, expired key, a v5 file, blob
-    # error, a bug) is recorded as a run problem, and
-    # export_monitoring_status.py fails the job once the outputs have gone
-    # out (see etl.save_run_problems).
+    # The forecast is the newest v4 issue EWDS lists, at most
+    # GLOFAS_FORECAST_MAX_AGE_DAYS old (the legacy v4 series is published a
+    # few days late; see src/constants.py). A missing forecast must not
+    # stop the run: the reanalysis branch of the readiness trigger and the
+    # Google action trigger still evaluate, and the email, chart and status
+    # page say the forecast was unavailable. The failure (none recent
+    # enough, EWDS error or timeout, expired key, a v5 file, blob error, a
+    # bug) is recorded as a run problem, and export_monitoring_status.py
+    # fails the job once the outputs have gone out (see
+    # etl.save_run_problems).
     coords = glofas.get_coords(station_name)
-    forecast_blob_name = etl.get_blob_name(
-        "forecast", station_name, update_date
-    )
     df_forecast = pd.DataFrame()
     problems = []
     try:
-        etl.get_glofas_forecast(
-            forecast_blob_name,
+        forecast_issue, forecast_blob_name = etl.fetch_latest_v4_forecast(
+            station_name,
             coords,
             update_date,
             overwrite=overwrite,
@@ -56,22 +54,10 @@ if __name__ == "__main__":
         df_forecast = etl.process_glofas(
             forecast_blob_name, "glofas_forecast", station_name
         )
+        print(f"Using the GloFAS v4 forecast issued {forecast_issue}")
     except Exception as e:
-        print(
-            f"WARNING: no usable GloFAS v4 forecast for "
-            f"{update_date_formatted}: {e}"
-        )
-        try:
-            problem = etl.forecast_failure_problem(
-                e, update_date, station_name
-            )
-        except Exception as e2:
-            problem = (
-                f"GloFAS forecast: {type(e).__name__}: {e} (classifying "
-                f"the failure also failed: {e2})"
-            )
-        if problem:
-            problems.append(problem)
+        print(f"WARNING: no usable GloFAS v4 forecast: {e}")
+        problems.append(f"GloFAS forecast: {type(e).__name__}: {e}")
 
     # NOTE that we're saving the reanalysis data based on the day it was
     # MONITORED and NOT for the day that it is valid! The intermediate

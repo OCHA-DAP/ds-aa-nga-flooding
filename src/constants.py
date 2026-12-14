@@ -194,19 +194,20 @@ READINESS_MAX_LEADTIME = 12  # days
 GLOFAS_V4_LEGACY_FROM = date(2026, 12, 9)
 GLOFAS_V4_PROCESS_ID = 41
 GLOFAS_ENSEMBLE_MEMBERS = 50
-# A v4 issue EWDS has not published yet fails at EWDS with this last line
-# (the 13 Dec 2026 legacy request, 14 Dec). That is the one expected
-# failure, and the run carries on quietly (the email and status page say
-# the forecast was unavailable), but only while it looks like a late issue:
-# the run is for today's or yesterday's issue, and the newest saved v4
-# forecast is at most GLOFAS_FORECAST_MAX_GAP_DAYS older. The same error
-# also comes from requests that can never succeed (the old-form request
-# failed this way every night from 10 Dec 2026), so past that gap it is
-# recorded. Any other failure is recorded at once. A recorded run problem
-# fails the job at the end (export_monitoring_status.py), so the
-# on_failure email goes out. See etl.forecast_failure_problem.
-EWDS_NOT_PUBLISHED_ERROR = "The job failed with: MultiAdaptorNoDataError"
-GLOFAS_FORECAST_MAX_GAP_DAYS = 2
+# EWDS publishes the version_4_0_legacy issues a few days late (on 14 Dec
+# 2026 the newest was the 11 Dec issue, while v5 had 14 Dec). The run
+# therefore uses the newest v4 issue EWDS lists (dataset constraints, no
+# download job) at most GLOFAS_FORECAST_MAX_AGE_DAYS before the monitoring
+# date, with lead times counted from that issue (decided 14 Dec 2026).
+# Past that age the forecast counts as unavailable and is a run problem,
+# which fails the job at the end (export_monitoring_status.py) after the
+# outputs have gone out. A listed issue whose download fails with
+# EWDS_NO_DATA_ERROR (listed but not retrievable) falls back to the next
+# older listed issue, up to GLOFAS_FORECAST_MAX_TRIES issues in all; any
+# other download failure does not, so a slow EWDS queue is waited out once.
+GLOFAS_FORECAST_MAX_AGE_DAYS = 7
+GLOFAS_FORECAST_MAX_TRIES = 2
+EWDS_NO_DATA_ERROR = "The job failed with: MultiAdaptorNoDataError"
 
 # EWDS queue limits for check_forecasts. Since the 2026-10-26 EWDS
 # "protection measures" one newly computed request can sit queued for hours

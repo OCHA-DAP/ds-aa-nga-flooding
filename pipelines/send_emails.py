@@ -134,6 +134,7 @@ if __name__ == "__main__":
             readiness_forecast=status["readiness_forecast"],
             readiness_reanalysis=status["readiness_reanalysis"],
             glofas_forecast_available=status["glofas_forecast_available"],
+            glofas_forecast_issued=status["glofas_forecast_issued"],
             glofas_reanalysis_available=status["glofas_reanalysis_available"],
         )
 
