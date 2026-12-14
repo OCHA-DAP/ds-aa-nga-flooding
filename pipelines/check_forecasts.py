@@ -30,20 +30,33 @@ if __name__ == "__main__":
     overwrite = True
 
     # --- 1. GloFAS forecast + reanalysis at Wuroboki (readiness trigger)...
+    # A missing forecast must not stop the run: the reanalysis branch of the
+    # readiness trigger and the Google action trigger still evaluate, and
+    # the email, chart and status page say the forecast was unavailable.
+    # This covers EWDS errors and timeouts, and v5 data returned for the v4
+    # request (no v4 issues on EWDS after 8 Dec 2026; see
+    # GLOFAS_V4_PROCESS_ID in src/constants.py).
     coords = glofas.get_coords(station_name)
     forecast_blob_name = etl.get_blob_name(
         "forecast", station_name, update_date
     )
-    etl.get_glofas_forecast(
-        forecast_blob_name,
-        coords,
-        update_date,
-        overwrite=overwrite,
-        max_wait_minutes=EWDS_FORECAST_MAX_WAIT_MIN,
-    )
-    df_forecast = etl.process_glofas(
-        forecast_blob_name, "glofas_forecast", station_name
-    )
+    df_forecast = pd.DataFrame()
+    try:
+        etl.get_glofas_forecast(
+            forecast_blob_name,
+            coords,
+            update_date,
+            overwrite=overwrite,
+            max_wait_minutes=EWDS_FORECAST_MAX_WAIT_MIN,
+        )
+        df_forecast = etl.process_glofas(
+            forecast_blob_name, "glofas_forecast", station_name
+        )
+    except Exception as e:
+        print(
+            f"WARNING: no usable GloFAS v4 forecast for "
+            f"{update_date_formatted}: {e}"
+        )
 
     # NOTE that we're saving the reanalysis data based on the day it was
     # MONITORED and NOT for the day that it is valid! The intermediate
@@ -86,7 +99,15 @@ if __name__ == "__main__":
     )
 
     # --- 3. Combine and save to database...
-    df_all = pd.concat([df_forecast, df_reanalysis, df_google])
+    frames = [
+        d for d in (df_forecast, df_reanalysis, df_google) if not d.empty
+    ]
+    if not frames:
+        raise RuntimeError(
+            f"No GloFAS or Google data for {update_date_formatted}: "
+            "nothing to save"
+        )
+    df_all = pd.concat(frames)
     df_all["monitoring_date"] = update_date
     engine = stratus.get_engine(stage=DATA_STAGE, write=True)
     df_all.to_sql(

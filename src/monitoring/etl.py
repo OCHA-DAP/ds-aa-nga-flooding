@@ -12,6 +12,7 @@ from src.constants import (
     ACTION_GAUGE_THRESHOLDS,
     ACTION_MIN_GAUGES,
     DATA_STAGE,
+    GLOFAS_V4_PROCESS_ID,
     READINESS_GLOFAS_THRESH,
     READINESS_MAX_LEADTIME,
 )
@@ -47,11 +48,18 @@ def get_glofas_forecast(
         print(f"File already exists: {forecast_blob_name}. Skipping download")
         return
     forecast_dataset = "cems-glofas-forecast"
+    # EWDS form since the GloFAS v5 release (Dec 2026): system_version is
+    # version_4_0 / version_5_0 ("operational" is gone), hydrological_model
+    # is gone, forcing and timespan are required, and the variable is
+    # renamed. Pinned to v4, but EWDS may still answer with v5 data:
+    # process_glofas checks the version in the file (see
+    # GLOFAS_V4_PROCESS_ID in src/constants.py).
     forecast_request = {
-        "system_version": ["operational"],
-        "hydrological_model": ["lisflood"],
+        "system_version": ["version_4_0"],
+        "forcing": ["ecmwf_ifs"],
         "product_type": ["ensemble_perturbed_forecasts"],
-        "variable": "river_discharge_in_the_last_24_hours",
+        "timespan": ["time_mean"],
+        "variable": ["average_river_discharge_in_the_last_24_hours"],
         "year": [str(issued_date.year)],
         "month": [str(issued_date.month).zfill(2)],
         "day": [str(issued_date.day).zfill(2)],
@@ -168,6 +176,10 @@ def get_google_forecasts(gauge_ids, issued_date):
     return df
 
 
+class GlofasVersionError(ValueError):
+    """The GRIB file holds a GloFAS version other than v4."""
+
+
 def process_glofas(blob_name, data_type, station_name):
     ds = xr.open_dataset(
         f"temp/{blob_name}",
@@ -175,13 +187,21 @@ def process_glofas(blob_name, data_type, station_name):
         decode_timedelta=True,
         backend_kwargs={
             "indexpath": "",
+            "read_keys": ["generatingProcessIdentifier"],
         },
     )
-    # The discharge variable's GRIB name differs between products (dis24 for
-    # the forecast, a renamed average-discharge variable for the post-v5
-    # reanalysis), so take the single data variable generically
+    # The discharge variable's GRIB name has changed between request forms
+    # (dis24 in the old forecast form, avg_dis in the current one), so take
+    # the single data variable generically
     var_name = list(ds.data_vars)[0]
     ds = ds[var_name]
+    process_id = ds.attrs.get("GRIB_generatingProcessIdentifier")
+    if process_id != GLOFAS_V4_PROCESS_ID:
+        raise GlofasVersionError(
+            f"{blob_name}: GRIB generatingProcessIdentifier is {process_id}, "
+            f"not {GLOFAS_V4_PROCESS_ID} (GloFAS v4). The readiness threshold "
+            "is calibrated on v4; see GLOFAS_V4_PROCESS_ID in src/constants.py"
+        )
     # Take the ensemble mean if forecast
     if data_type == "glofas_forecast":
         ds = ds.mean(dim="number")
@@ -273,6 +293,10 @@ def evaluate_trigger(df):
     df_glofas = df[df.src.str.contains("glofas_forecast")].copy()
     df_reanalysis = df[df.src.str.contains("glofas_reanalysis")].copy()
     df_google = df[df.src.str.startswith("grrr_")].copy()
+    # check_forecasts saves the day without a forecast when no usable v4
+    # forecast was available; readiness then rests on the reanalysis alone
+    glofas_forecast_available = bool(len(df_glofas))
+    glofas_reanalysis_available = bool(len(df_reanalysis))
 
     # Coerce as the database returns plain dates
     leadtime_days = (
@@ -301,6 +325,8 @@ def evaluate_trigger(df):
         "readiness": readiness,
         "readiness_forecast": readiness_forecast,
         "readiness_reanalysis": readiness_reanalysis,
+        "glofas_forecast_available": glofas_forecast_available,
+        "glofas_reanalysis_available": glofas_reanalysis_available,
         "max_gauges_exceeding": max_gauges,
         "max_gauges_date": (
             daily_counts.idxmax() if len(daily_counts) else None

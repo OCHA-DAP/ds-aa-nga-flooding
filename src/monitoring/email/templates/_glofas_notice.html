@@ -1,0 +1,9 @@
+{% if not glofas_forecast_available %}
+<div style="padding:8px 10px;margin:10px 0;background-color:#FFF4E0;border-left:4px solid #d48f2a;">
+  <p style="margin:0;">
+    <b>GloFAS forecast unavailable.</b> No GloFAS version 4 forecast issued on {{ pub_date }} was available from the Copernicus data store when this check ran. The readiness threshold is calibrated on version 4, so the forecast part of the readiness trigger was not checked.
+    {% if glofas_reanalysis_available %}The readiness trigger was checked against the latest GloFAS reanalysis only.{% else %}No GloFAS reanalysis was available either, so the readiness trigger could not be checked today.{% endif %}
+    The action trigger uses Google Flood Hub and was checked as usual.
+  </p>
+</div>
+{% endif %}

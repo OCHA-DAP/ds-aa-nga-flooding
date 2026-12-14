@@ -175,13 +175,27 @@ ACTION_MIN_GAUGES = 6
 READINESS_GLOFAS_THRESH = 3132.0
 READINESS_MAX_LEADTIME = 12  # days
 
+# The readiness threshold is calibrated on GloFAS v4, so only v4 data may
+# reach it. Since the GloFAS v5 release (first v5 issue 9 Dec 2026), EWDS
+# returns the v5 file for a system_version=version_4_0 forecast request when
+# it has no v4 issue for that day: the "v4" and v5 downloads of the 13 Dec
+# 2026 issue were byte-identical (checked 2026-12-14). EWDS says the v4
+# issues after 8 Dec 2026 will be added later, with no date. The version in
+# the request therefore proves nothing, so etl.process_glofas checks the
+# GRIB's generatingProcessIdentifier and rejects anything but v4. Observed
+# values: 41 = v4 (new-form forecast issues 2026-11-20 and 2026-12-08, and
+# the intermediate reanalysis), 42 = v5. The 2026-12-08 issue gave the same
+# ensemble-mean values from the old and new request forms.
+GLOFAS_V4_PROCESS_ID = 41
+
 # EWDS queue limits for check_forecasts. Since the 2026-10-26 EWDS
 # "protection measures" one newly computed request can sit queued for hours
 # (5h41m on the 2026-11-05 run). The reanalysis is supplementary: after
 # EWDS_REANALYSIS_BUDGET_MIN in total, give up and fall back to older days,
 # which earlier runs usually had computed and which then return in seconds.
-# The forecast is required: fail the run (on_failure email) rather than let
-# it drift towards the next 20:00 UTC schedule (max_concurrent_runs: 1).
+# The forecast wait is capped so the run doesn't drift towards the next
+# 20:00 UTC schedule (max_concurrent_runs: 1); after the cap the run carries
+# on without the forecast and reports it as unavailable (check_forecasts.py).
 # 600 min ends the forecast wait by 06:00 UTC, so even with the reanalysis
 # budget after it the run is off the account before the 10:00 UTC Somalia
 # run. Timed-out requests are deleted on EWDS. The GHA fallback workflow

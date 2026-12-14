@@ -77,9 +77,18 @@ the legacy blob test CSV (it contains real team addresses).
   threshold is calibrated on v4 climatology). The intermediate product
   lags ~2–8 days; `check_forecasts.py` walks back up to 7 days and
   continues without reanalysis if none is available.
-- **When GloFAS v5 becomes the operational forecast** (`cems-glofas-forecast`
-  `system_version=operational` cannot be pinned), the readiness threshold
-  needs re-derivation/sanity-check against v5 climatology.
+- **GloFAS v5 is the operational forecast since the 9 Dec 2026 issue.**
+  EWDS has no v4 forecast issues after 8 Dec 2026 yet (its notice says they
+  will be added later), and a `version_4_0` request for such a day returns
+  the **v5 file**. The forecast request stays pinned to `version_4_0`, and
+  `etl.process_glofas` rejects any GRIB whose `generatingProcessIdentifier`
+  is not `GLOFAS_V4_PROCESS_ID` (41 = v4, 42 = v5). A missing or rejected
+  forecast does **not** fail the run: the reanalysis branch and the Google
+  action trigger still evaluate, and the email subject/body, chart and
+  status page say the forecast was unavailable. Moving the readiness
+  trigger to v5 means re-deriving the 3,132 m³/s threshold against v5
+  climatology (and checking the Wuroboki pixel on the v5 river network)
+  before changing the request or the version check.
 - **eccodes ≥2.47.0 required** (`requirements.txt`): post-v5 GRIBs carry an
   ECMWF local-section template older libeccodes can't parse. The GRIB data
   variable is picked generically in `etl.process_glofas` (name differs by

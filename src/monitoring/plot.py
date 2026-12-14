@@ -75,6 +75,11 @@ def combined_plots(df, save_output=True):
         status_text, status_color = "ACTION TRIGGER REACHED", HDX_ERROR
     elif status["readiness"]:
         status_text, status_color = "READINESS TRIGGER REACHED", HDX_ERROR
+    elif not status["glofas_forecast_available"]:
+        status_text, status_color = (
+            "Not activated · GloFAS forecast unavailable",
+            HDX_WARNING,
+        )
     else:
         status_text, status_color = "Not activated", HDX_SUCCESS
 
@@ -128,27 +133,39 @@ def combined_plots(df, save_output=True):
 
 
 def readiness_subplot(ax, df_glofas, df_reanalysis, status):
-    ax.plot(
-        df_glofas["valid_date"],
-        df_glofas["value"],
-        marker="o",
-        linewidth=2,
-        markersize=3.5,
-        color=HDX_PRIMARY,
-        label="GloFAS forecast (ensemble mean)",
-    )
-    # annotate the peak forecast value only
-    peak = df_glofas.loc[df_glofas["value"].idxmax()]
-    ax.annotate(
-        f'{peak["value"]:,.0f}',  # noqa
-        (peak["valid_date"], peak["value"]),
-        textcoords="offset points",
-        xytext=(0, 8),
-        ha="center",
-        fontsize=9,
-        fontweight="bold",
-        color=HDX_PRIMARY,
-    )
+    if len(df_glofas):
+        ax.plot(
+            df_glofas["valid_date"],
+            df_glofas["value"],
+            marker="o",
+            linewidth=2,
+            markersize=3.5,
+            color=HDX_PRIMARY,
+            label="GloFAS forecast (ensemble mean)",
+        )
+        # annotate the peak forecast value only
+        peak = df_glofas.loc[df_glofas["value"].idxmax()]
+        ax.annotate(
+            f'{peak["value"]:,.0f}',  # noqa
+            (peak["valid_date"], peak["value"]),
+            textcoords="offset points",
+            xytext=(0, 8),
+            ha="center",
+            fontsize=9,
+            fontweight="bold",
+            color=HDX_PRIMARY,
+        )
+    else:
+        ax.text(
+            0.5,
+            0.5,
+            "No GloFAS version 4 forecast available for this date",
+            transform=ax.transAxes,
+            ha="center",
+            va="center",
+            fontsize=10,
+            color=HDX_WARNING,
+        )
     if len(df_reanalysis):
         ax.plot(
             df_reanalysis["valid_date"],
@@ -196,15 +213,17 @@ def readiness_subplot(ax, df_glofas, df_reanalysis, status):
         "Readiness trigger — GloFAS at Wuroboki\n",
         pad=10,
     )
-    ax.legend(
-        loc="upper left",
-        fontsize=9,
-        frameon=True,
-        facecolor="white",
-        edgecolor="none",
-        framealpha=0.9,
-        labelcolor=HDX_SUBTEXT,
-    )
+    # No legend when neither GloFAS series is available
+    if ax.get_legend_handles_labels()[0]:
+        ax.legend(
+            loc="upper left",
+            fontsize=9,
+            frameon=True,
+            facecolor="white",
+            edgecolor="none",
+            framealpha=0.9,
+            labelcolor=HDX_SUBTEXT,
+        )
     _style_axes(ax)
 
 
